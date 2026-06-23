@@ -1,0 +1,2 @@
+# 1 读取浏览器窗口中加载的图标，保存到 assets/app_icon_source.png
+# 2 调用 resize_icon.ps1 生成各密度图标

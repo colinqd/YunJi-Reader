@@ -1,0 +1,15 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - '**/*.g.dart'
+  errors:
+    # _ScanParams.maxDepth 是为未来递归深度控制保留的可选参数，外部未传时会使用默认值。
+    unused_element_parameter: ignore
+
+linter:
+  rules:
+    prefer_const_constructors: true
+    prefer_const_literals_to_create_immutables: true
+    use_key_in_widget_constructors: true
+    avoid_print: false

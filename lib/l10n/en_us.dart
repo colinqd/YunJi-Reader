@@ -1,0 +1,235 @@
+import 'app_localizations.dart';
+
+class EnLocalizations implements AppLocalizations {
+  const EnLocalizations();
+
+  @override
+  String get appName => 'YunJi';
+
+  @override
+  String get navBookshelf => 'Bookshelf';
+  @override
+  String get navSearch => 'Search';
+  @override
+  String get navSettings => 'Settings';
+
+  @override
+  String get bookshelfEmpty => 'Your bookshelf is empty';
+  @override
+  String get bookshelfEmptyHint => 'Tap the button below to import an e-book';
+  @override
+  String get bookshelfImportButton => 'Import books';
+  @override
+  String get bookshelfGridView => 'Grid view';
+  @override
+  String get bookshelfListView => 'List view';
+  @override
+  String get bookshelfRecentRead => 'Recently read';
+  @override
+  String get bookshelfAllBooks => 'All books';
+  @override
+  String get bookshelfBookCount => '$ARG books in total';
+  @override
+  String get bookshelfDeleteConfirm => 'Confirm deletion';
+  @override
+  String get bookshelfDeleteMessage =>
+      'Remove this book from the bookshelf? Source files will not be deleted.';
+  @override
+  String get bookshelfDeleteConfirmAction => 'Delete';
+  @override
+  String get bookshelfDeleteCancelAction => 'Cancel';
+
+  @override
+  String get bookshelfSortByTitle => 'Sort by Title';
+  @override
+  String get bookshelfSortByAuthor => 'Sort by Author';
+  @override
+  String get bookshelfSortByRecent => 'Sort by Recent';
+  @override
+  String get bookshelfRefreshLibrary => 'Refresh Library';
+  @override
+  String get bookshelfManageDirectories => 'Manage Directories';
+  @override
+  String get bookshelfDisplaySettings => 'Display Settings';
+  @override
+  String get bookshelfFilterAll => 'All';
+  @override
+  String get bookshelfFilterRecent => 'Recent';
+  @override
+  String get bookshelfFilterFavorites => 'Favorites';
+  @override
+  String get bookshelfFilterUnread => 'Unread';
+  @override
+  String get bookshelfSelectedCount => '$ARG selected';
+  @override
+  String get bookshelfSelectAll => 'Select All';
+  @override
+  String get bookshelfMoveToShelf => 'Move to Shelf';
+  @override
+  String get bookshelfAddTag => 'Add Tag';
+
+  @override
+  String get importTitle => 'Import e-books';
+  @override
+  String get importSingleFile => 'Import a single file';
+  @override
+  String get importDirectory => 'Import a whole directory';
+  @override
+  String get importHint => 'Select files or folders to import e-books';
+  @override
+  String get importCancel => 'Cancel';
+  @override
+  String get importInProgress => 'Importing, please wait...';
+  @override
+  String get importSuccess => 'Import successful';
+  @override
+  String get importFailed => 'Import failed';
+  @override
+  String get importCompleted => 'Import completed';
+
+  @override
+  String get shelfAll => 'All';
+  @override
+  String get shelfDefault => 'Default';
+  @override
+  String get shelfNew => 'New Shelf';
+  @override
+  String get shelfNewHint => 'Enter shelf name';
+  @override
+  String get shelfCreate => 'Create';
+  @override
+  String get shelfManage => 'Manage Shelves';
+  @override
+  String get shelfDelete => 'Delete';
+  @override
+  String get shelfDeleteConfirm => 'Delete this shelf? Books in it will not be deleted.';
+
+  @override
+  String get readerTocTitle => 'Table of Contents';
+  @override
+  String get readerEmpty => 'No content';
+  @override
+  String get readerTtsNotImplemented => 'Text-to-speech is under development';
+  @override
+  String get readerNextChapter => 'Next chapter';
+  @override
+  String get readerPrevChapter => 'Previous chapter';
+  @override
+  String get readerSettings => 'Reader settings';
+  @override
+  String get readerProgress => 'Reading progress';
+
+  @override
+  String get searchHint => 'Search books';
+  @override
+  String get searchEmpty => 'Type keywords to start searching';
+  @override
+  String get searchNoResults => 'No matching books found';
+  @override
+  String get searchFilters => 'Filters';
+  @override
+  String get searchRecent => 'Recent searches';
+  @override
+  String get searchClearRecent => 'Clear recent searches';
+
+  @override
+  String get settingsTitle => 'Settings';
+  @override
+  String get settingsAppearance => 'Appearance';
+  @override
+  String get settingsTheme => 'Theme';
+  @override
+  String get settingsThemeLight => 'Light';
+  @override
+  String get settingsThemeDark => 'Dark';
+  @override
+  String get settingsThemeSepia => 'Sepia (eye-care)';
+  @override
+  String get settingsAccentColor => 'Accent color';
+  @override
+  String get settingsReader => 'Reader';
+  @override
+  String get settingsFontSize => 'Font size';
+  @override
+  String get settingsLineHeight => 'Line height';
+  @override
+  String get settingsFontFamily => 'Font family';
+  @override
+  String get settingsPageTurnMode => 'Page turn mode';
+  @override
+  String get settingsPageTurnSlide => 'Slide';
+  @override
+  String get settingsPageTurnCurl => 'Curl (simulation)';
+  @override
+  String get settingsPageTurnVertical => 'Vertical scroll';
+  @override
+  String get settingsPageTurnHorizontal => 'Horizontal scroll';
+  @override
+  String get settingsShowProgressBar => 'Show reading progress bar';
+  @override
+  String get settingsShowBatteryTime => 'Show battery & time';
+  @override
+  String get settingsEnableTts => 'Enable text-to-speech';
+  @override
+  String get settingsEnableAutoScroll => 'Enable auto scroll';
+  @override
+  String get settingsAutoScrollSpeed => 'Auto scroll speed';
+  @override
+  String get settingsAbout => 'About';
+  @override
+  String get settingsVersion => 'Version';
+  @override
+  String get settingsStorage => 'Storage';
+  @override
+  String get settingsClearCache => 'Clear cache';
+  @override
+  String get settingsClearCacheConfirm =>
+      'Clear all cached data? Downloaded covers will be removed.';
+  @override
+  String get settingsLanguage => 'Language';
+  @override
+  String get settingsLanguageChinese => '中文';
+  @override
+  String get settingsLanguageEnglish => 'English';
+  @override
+  String get settingsDefaultBrightness => 'Default Brightness';
+  @override
+  String get settingsAutoScan => 'Auto Scan';
+  @override
+  String get settingsAutoScanDesc => 'Automatically scan for new books';
+  @override
+  String get settingsOpenSourceLicenses => 'Open Source Licenses';
+
+  @override
+  String get commonOk => 'OK';
+  @override
+  String get commonCancel => 'Cancel';
+  @override
+  String get commonConfirm => 'Confirm';
+  @override
+  String get commonDelete => 'Delete';
+  @override
+  String get commonRetry => 'Retry';
+  @override
+  String get commonError => 'Error';
+  @override
+  String get commonClose => 'Close';
+  @override
+  String get commonLoading => 'Loading...';
+  @override
+  String get commonUnknown => 'Unknown';
+
+  @override
+  String get scanStarted => 'Scan started';
+  @override
+  String get scanProgress => 'Scanning: $ARG%';
+  @override
+  String get scanCompleted => 'Scan complete, $ARG books found';
+  @override
+  String get scanFailed => 'Scan failed: $ARG';
+
+  @override
+  String get errorLoadLibrary => 'Failed to load library';
+  @override
+  String get errorPermissionDenied => 'Permission denied, cannot access files';
+}

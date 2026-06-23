@@ -1,0 +1,89 @@
+name: yunji
+description: 芸笈 - Android 电子书阅读器 - 本地书库管理与目录系统
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ">=3.2.0 <4.0.0"
+  flutter: ">=3.16.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # 数据库
+  drift: ^2.15.0
+  sqlite3_flutter_libs: ^0.5.0
+  drift_flutter: ^0.1.0
+  path_provider: ^2.1.0
+  path: ^1.8.0
+
+  # 状态管理
+  riverpod: ^2.4.0
+  flutter_riverpod: ^2.4.0
+  riverpod_annotation: ^2.3.0
+
+  # 文件操作（离线锁定：本地缓存版本，兼容 Flutter 3.29 v2 embedding）
+  file_picker: 11.0.2
+  permission_handler: 12.0.3
+  # shared_storage: 已 discontinued（断更），功能改用 file_picker 实现
+
+  # 加密/哈希
+  crypto: ^3.0.3
+
+  # 电子书解析
+  epubx: ^4.0.0
+  archive: ^3.4.0
+
+  # 图片处理（epubx 4.x 需要 image ^3.x，固定到 3.x）
+  image: ^3.3.0
+
+  # 阅读器渲染
+  flutter_html: ^3.0.0-beta.2
+  pdfx: ^2.6.0
+  charset_converter: ^2.1.1
+
+  # 音频播放
+  just_audio: ^0.9.36
+
+  # 工具
+  uuid: ^4.2.0
+  collection: ^1.18.0
+  logging: ^1.2.0
+  ffi: ^2.1.0
+  ffigen: ^9.0.0
+  shared_preferences: ^2.2.0
+
+  # 国际化
+  intl: ^0.19.0
+  easy_localization: ^3.0.3
+
+  # 路由
+  go_router: ^13.0.0
+
+  # 序列化 / 不可变模型
+  freezed_annotation: ^2.4.1
+  json_annotation: ^4.8.1
+
+  # 响应式
+  responsive_framework: ^1.4.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.0
+  drift_dev: ^2.15.0
+  build_runner: ^2.4.0
+  riverpod_generator: ^2.3.0
+  freezed: ^2.4.1
+  json_serializable: ^6.7.1
+  mockito: ^5.4.0
+  build_test: ^2.2.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/icons/
+    - assets/default_cover.png
