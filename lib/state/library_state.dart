@@ -179,8 +179,16 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
       final marginLeft = prefs.getDouble('reader_margin_left') ?? 24.0;
       final marginRight = prefs.getDouble('reader_margin_right') ?? 24.0;
       final pageModeIndex = prefs.getInt('reader_page_mode') ?? 1;
+      final pageTurnModeIndex = prefs.getInt('reader_page_turn_mode') ?? 1;
       final readerThemeIndex = prefs.getInt('reader_reader_theme') ?? 0;
+      final themeModeIndex = prefs.getInt('reader_theme_mode') ?? 0;
       final brightness = prefs.getDouble('reader_brightness') ?? 1.0;
+      final zoomLevel = prefs.getDouble('reader_zoom_level') ?? 1.0;
+      final showProgressBar = prefs.getBool('reader_show_progress_bar') ?? true;
+      final showBatteryTime = prefs.getBool('reader_show_battery_time') ?? true;
+      final enableTts = prefs.getBool('reader_enable_tts') ?? false;
+      final enableAutoScroll = prefs.getBool('reader_enable_auto_scroll') ?? false;
+      final autoScrollSpeed = prefs.getDouble('reader_auto_scroll_speed') ?? 50.0;
 
       state = ReaderSettings(
         fontFamily: fontFamily,
@@ -192,8 +200,19 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
         marginLeft: marginLeft,
         marginRight: marginRight,
         pageMode: PageMode.values[pageModeIndex.clamp(0, PageMode.values.length - 1)],
-        readerTheme: ReaderTheme.values[readerThemeIndex.clamp(0, ReaderTheme.values.length - 1)],
+        pageTurnMode: PageTurnMode.values[
+            pageTurnModeIndex.clamp(0, PageTurnMode.values.length - 1)],
+        readerTheme: ReaderTheme.values[
+            readerThemeIndex.clamp(0, ReaderTheme.values.length - 1)],
+        themeMode: ReaderThemeMode.values[
+            themeModeIndex.clamp(0, ReaderThemeMode.values.length - 1)],
         brightness: brightness,
+        zoomLevel: zoomLevel.clamp(0.5, 3.0),
+        showProgressBar: showProgressBar,
+        showBatteryTime: showBatteryTime,
+        enableTts: enableTts,
+        enableAutoScroll: enableAutoScroll,
+        autoScrollSpeed: autoScrollSpeed,
       );
     } catch (_) {}
   }
@@ -210,8 +229,16 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
       await prefs.setDouble('reader_margin_left', state.marginLeft);
       await prefs.setDouble('reader_margin_right', state.marginRight);
       await prefs.setInt('reader_page_mode', state.pageMode.index);
+      await prefs.setInt('reader_page_turn_mode', state.pageTurnMode.index);
       await prefs.setInt('reader_reader_theme', state.readerTheme.index);
+      await prefs.setInt('reader_theme_mode', state.themeMode.index);
       await prefs.setDouble('reader_brightness', state.brightness);
+      await prefs.setDouble('reader_zoom_level', state.zoomLevel);
+      await prefs.setBool('reader_show_progress_bar', state.showProgressBar);
+      await prefs.setBool('reader_show_battery_time', state.showBatteryTime);
+      await prefs.setBool('reader_enable_tts', state.enableTts);
+      await prefs.setBool('reader_enable_auto_scroll', state.enableAutoScroll);
+      await prefs.setDouble('reader_auto_scroll_speed', state.autoScrollSpeed);
     } catch (_) {}
   }
 
@@ -244,6 +271,42 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
     state = state.copyWith(fontFamily: family);
     _saveSettings();
   }
+
+  void setZoomLevel(double level) {
+    state = state.copyWith(zoomLevel: level.clamp(0.5, 3.0));
+    _saveSettings();
+  }
+
+  void toggleProgressBar() {
+    state = state.copyWith(showProgressBar: !state.showProgressBar);
+    _saveSettings();
+  }
+
+  void toggleBatteryTime() {
+    state = state.copyWith(showBatteryTime: !state.showBatteryTime);
+    _saveSettings();
+  }
+
+  void setTtsEnabled(bool enabled) {
+    state = state.copyWith(enableTts: enabled);
+    _saveSettings();
+  }
+
+  void setAutoScrollEnabled(bool enabled) {
+    state = state.copyWith(enableAutoScroll: enabled);
+    _saveSettings();
+  }
+
+  void setAutoScrollSpeed(double speed) {
+    state = state.copyWith(autoScrollSpeed: speed.clamp(10.0, 200.0));
+    _saveSettings();
+  }
+
+  /// 手动保存当前设置到 SharedPreferences
+  Future<void> saveSettings() => _saveSettings();
+
+  /// 从 SharedPreferences 重新加载设置
+  Future<void> reloadSettings() => _loadSettings();
 }
 
 final selectedBooksProvider = StateNotifierProvider<SelectedBooksNotifier, Set<String>>(

@@ -2,6 +2,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/database/database.dart' show WatchedDirectoriesCompanion;
 import '../../core/importer/importer.dart' as importer;
@@ -26,19 +27,46 @@ class SettingsPage extends ConsumerWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(l10n.settingsTitle),
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back),
+          tooltip: '返回书架',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/');
+            }
+          },
+        ),
+        actions: [
+          FilledButton.tonalIcon(
+            onPressed: () async {
+              await ref.read(readerSettingsProvider.notifier).saveSettings();
+              if (context.mounted) {
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    const SnackBar(
+                      content: Text('设置已保存'),
+                      duration: Duration(seconds: 1),
+                    ),
+                  );
+              }
+            },
+            icon: const Icon(Icons.save, size: 18),
+            label: const Text('保存'),
+            style: FilledButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          _buildSectionHeader(context, theme, l10n.settingsReader, Icons.auto_stories),
-          _buildFontSelector(context, theme, settings, ref),
-          _buildFontSizeSlider(context, theme, settings, ref),
-          _buildLineHeightSlider(context, theme, settings, ref),
-          _buildParagraphSpacingSlider(context, theme, settings, ref),
-          _buildMarginSetting(context, theme, settings, ref),
-          _buildPageModeSelector(context, theme, settings, ref),
-          _buildBrightnessSlider(context, theme, settings, ref),
-          const Divider(height: 1, indent: 16, endIndent: 16),
           _buildSectionHeader(context, theme, l10n.settingsAppearance, Icons.palette),
           const ThemeSwitcher(),
           const SizedBox(height: 8),
@@ -80,346 +108,6 @@ class SettingsPage extends ConsumerWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildFontSelector(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    final l10n = context.l10n;
-    final fonts = [
-      (l10n.commonUnknown, 'SystemDefault'),
-      ('Source Han Serif', 'SourceHanSerif'),
-      ('Source Han Sans', 'SourceHanSans'),
-    ];
-
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Card(
-        child: ListTile(
-          leading: const Icon(Icons.font_download),
-          title: Text(l10n.settingsFontFamily),
-          subtitle: Text(settings.fontFamily),
-          trailing: const Icon(Icons.chevron_right, size: 18),
-          onTap: () {
-            showDialog(
-              context: context,
-              builder: (context) => SimpleDialog(
-                title: Text(l10n.settingsFontFamily),
-                children: fonts
-                    .map((f) => SimpleDialogOption(
-                          onPressed: () {
-                            ref.read(readerSettingsProvider.notifier).setFontFamily(f.$2);
-                            Navigator.of(context).pop();
-                          },
-                          child: Text(
-                            f.$1,
-                            style: TextStyle(
-                              fontWeight: settings.fontFamily == f.$2
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                          ),
-                        ))
-                    .toList(),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildFontSizeSlider(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(l10n.settingsFontSize),
-                  Text(
-                    '${settings.fontSize.toInt()}',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              Slider(
-                value: settings.fontSize,
-                min: 8,
-                max: 36,
-                divisions: 28,
-                label: '${settings.fontSize.toInt()}',
-                onChanged: (value) {
-                  ref.read(readerSettingsProvider.notifier).setFontSize(value);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildLineHeightSlider(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(l10n.settingsLineHeight),
-                  Text(
-                    settings.lineHeight.toStringAsFixed(1),
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              Slider(
-                value: settings.lineHeight,
-                min: 1.0,
-                max: 3.0,
-                divisions: 20,
-                label: settings.lineHeight.toStringAsFixed(1),
-                onChanged: (value) {
-                  ref.read(readerSettingsProvider.notifier).setLineHeight(value);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildParagraphSpacingSlider(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('${l10n.settingsLineHeight} (px)'),
-                  Text(
-                    '${settings.paragraphSpacing.toInt()}px',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              Slider(
-                value: settings.paragraphSpacing,
-                min: 0,
-                max: 32,
-                divisions: 32,
-                label: '${settings.paragraphSpacing.toInt()}px',
-                onChanged: (value) {
-                  ref.read(readerSettingsProvider.notifier).updateSettings(
-                        settings.copyWith(paragraphSpacing: value),
-                      );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMarginSetting(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(context.l10n.settingsFontFamily),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  _MarginSlider(
-                    label: 'T',
-                    value: settings.marginTop,
-                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).updateSettings(
-                          settings.copyWith(marginTop: v),
-                        ),
-                  ),
-                  const SizedBox(width: 8),
-                  _MarginSlider(
-                    label: 'B',
-                    value: settings.marginBottom,
-                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).updateSettings(
-                          settings.copyWith(marginBottom: v),
-                        ),
-                  ),
-                  const SizedBox(width: 8),
-                  _MarginSlider(
-                    label: 'L',
-                    value: settings.marginLeft,
-                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).updateSettings(
-                          settings.copyWith(marginLeft: v),
-                        ),
-                  ),
-                  const SizedBox(width: 8),
-                  _MarginSlider(
-                    label: 'R',
-                    value: settings.marginRight,
-                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).updateSettings(
-                          settings.copyWith(marginRight: v),
-                        ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPageModeSelector(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(l10n.settingsPageTurnMode),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  _ModeChip(
-                    icon: Icons.swipe,
-                    label: l10n.settingsPageTurnSlide,
-                    isSelected: settings.pageMode == PageMode.slide,
-                    onTap: () => ref.read(readerSettingsProvider.notifier).setPageMode(PageMode.slide),
-                  ),
-                  const SizedBox(width: 8),
-                  _ModeChip(
-                    icon: Icons.view_stream,
-                    label: l10n.settingsPageTurnVertical,
-                    isSelected: settings.pageMode == PageMode.scroll,
-                    onTap: () => ref.read(readerSettingsProvider.notifier).setPageMode(PageMode.scroll),
-                  ),
-                  const SizedBox(width: 8),
-                  _ModeChip(
-                    icon: Icons.book,
-                    label: l10n.settingsPageTurnCurl,
-                    isSelected: settings.pageMode == PageMode.simulation,
-                    onTap: () => ref.read(readerSettingsProvider.notifier).setPageMode(PageMode.simulation),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBrightnessSlider(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-  ) {
-    final l10n = context.l10n;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Card(
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(l10n.settingsDefaultBrightness),
-                  Text(
-                    '${(settings.brightness * 100).toInt()}%',
-                    style: theme.textTheme.labelMedium?.copyWith(
-                      color: theme.colorScheme.primary,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ],
-              ),
-              Slider(
-                value: settings.brightness,
-                min: 0.1,
-                max: 1.0,
-                divisions: 9,
-                label: '${(settings.brightness * 100).toInt()}%',
-                onChanged: (value) {
-                  ref.read(readerSettingsProvider.notifier).updateSettings(
-                        settings.copyWith(brightness: value),
-                      );
-                },
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
@@ -734,113 +422,6 @@ class SettingsPage extends ConsumerWidget {
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurface.withOpacity(0.4),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MarginSlider extends StatelessWidget {
-  final String label;
-  final double value;
-  final ValueChanged<double> onChanged;
-
-  const _MarginSlider({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            label,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: theme.colorScheme.onSurface.withOpacity(0.5),
-            ),
-          ),
-          SizedBox(
-            height: 24,
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 2,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-              ),
-              child: Slider(
-                value: value.clamp(0.0, 64.0),
-                min: 0,
-                max: 64,
-                onChanged: onChanged,
-              ),
-            ),
-          ),
-          Text(
-            '${value.toInt()}',
-            style: theme.textTheme.labelSmall,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ModeChip extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
-
-  const _ModeChip({
-    required this.icon,
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            color: isSelected
-                ? theme.colorScheme.primary.withOpacity(0.1)
-                : theme.colorScheme.surfaceVariant.withOpacity(0.5),
-            border: Border.all(
-              color: isSelected
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.outline.withOpacity(0.2),
-              width: isSelected ? 1.5 : 1,
-            ),
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                size: 20,
-                color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withOpacity(0.6),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                  color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withOpacity(0.6),
                 ),
               ),
             ],

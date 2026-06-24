@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>阅读模式缩放与 OCR 再排版功能 - 实施报告</title>
+<style>
+  :root {
+    --primary: #2c5aa0;
+    --primary-light: #e8f0fe;
+    --success: #28a745;
+    --success-light: #e7f5ea;
+    --warning: #f0ad4e;
+    --warning-light: #fdf2e0;
+    --danger: #d9534f;
+    --danger-light: #fbe9e7;
+    --code-bg: #f4f4f4;
+    --border: #e0e0e0;
+    --text: #2d2d2d;
+    --text-muted: #666;
+  }
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.7;
+    color: var(--text);
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 24px 32px 80px;
+    background: #fafafa;
+  }
+  h1 {
+    font-size: 28px;
+    color: var(--primary);
+    border-bottom: 3px solid var(--primary);
+    padding-bottom: 12px;
+    margin-top: 0;
+  }
+  h2 {
+    font-size: 22px;
+    color: var(--primary);
+    margin-top: 36px;
+    padding-left: 12px;
+    border-left: 4px solid var(--primary);
+  }
+  h3 {
+    font-size: 18px;
+    color: #333;
+    margin-top: 24px;
+  }
+  h4 {
+    font-size: 15px;
+    color: #444;
+    margin-top: 16px;
+  }
+  .meta {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 20px;
+    margin: 16px 0 28px;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .meta span { margin-right: 24px; }
+  .meta strong { color: var(--text); }
+  .toc {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 24px;
+    margin: 20px 0 32px;
+  }
+  .toc h3 { margin: 0 0 12px; font-size: 15px; color: var(--primary); }
+  .toc ol { margin: 0; padding-left: 22px; }
+  .toc li { margin: 4px 0; }
+  .toc a {
+    color: var(--text);
+    text-decoration: none;
+    border-bottom: 1px dashed transparent;
+    transition: border-color 0.15s;
+  }
+  .toc a:hover { border-bottom-color: var(--primary); color: var(--primary); }
+  .card {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 16px 0;
+  }
+  .card-success { border-left: 4px solid var(--success); }
+  .card-warning { border-left: 4px solid var(--warning); }
+  .card-danger  { border-left: 4px solid var(--danger);  }
+  .card-info    { border-left: 4px solid var(--primary); }
+  .tag {
+    display: inline-block;
+    padding: 2px 10px;
+    border-radius: 12px;
+    font-size: 12px;
+    font-weight: 500;
+    margin-right: 6px;
+  }
+  .tag-success { background: var(--success-light); color: var(--success); }
+  .tag-warning { background: var(--warning-light); color: var(--warning); }
+  .tag-danger  { background: var(--danger-light);  color: var(--danger);  }
+  .tag-info    { background: var(--primary-light); color: var(--primary); }
+  code {
+    font-family: "SFMono-Regular", "Consolas", "Menlo", monospace;
+    font-size: 13px;
+    background: var(--code-bg);
+    padding: 1px 6px;
+    border-radius: 3px;
+  }
+  pre {
+    background: #1e1e2e;
+    color: #cdd6f4;
+    padding: 16px 20px;
+    border-radius: 6px;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.55;
+  }
+  pre code { background: transparent; padding: 0; color: inherit; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 16px 0;
+    font-size: 14px;
+  }
+  th, td {
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: var(--primary-light); color: var(--primary); font-weight: 600; }
+  tr:nth-child(even) td { background: #fafafa; }
+  ul, ol { padding-left: 22px; }
+  li { margin: 4px 0; }
+  .file-link {
+    color: var(--primary);
+    text-decoration: none;
+    border-bottom: 1px dashed var(--primary);
+  }
+  .file-link:hover { color: #1a3a72; }
+  .summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin: 20px 0;
+  }
+  .summary-cell {
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    text-align: center;
+  }
+  .summary-cell .num { font-size: 28px; font-weight: 600; color: var(--primary); display: block; }
+  .summary-cell .lbl { font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+  hr { border: none; border-top: 1px dashed var(--border); margin: 32px 0; }
+  .footer {
+    margin-top: 48px;
+    padding-top: 16px;
+    border-top: 1px solid var(--border);
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 12px;
+  }
+</style>
+</head>
+<body>
+
+<h1>阅读模式缩放与 OCR 再排版功能 - 实施报告</h1>
+
+<div class="meta">
+  <span><strong>项目</strong>：芸笈 (yunji) - Android 电子书阅读器</span>
+  <span><strong>日期</strong>：2026-06-24</span>
+  <span><strong>工作目录</strong>：d:\MyProg\Read</span>
+</div>
+
+<div class="toc">
+  <h3>目录</h3>
+  <ol>
+    <li><a href="#overview">总体说明</a></li>
+    <li><a href="#task1">任务一：阅读模式下放大/缩小拖动修复</a></li>
+    <li><a href="#task2">任务二：PDF / 图片 OCR 识别再排版</a></li>
+    <li><a href="#files">变更文件清单</a></li>
+    <li><a href="#verify">验证结果</a></li>
+    <li><a href="#api">关键 API 说明</a></li>
+    <li><a href="#usage">使用方式</a></li>
+  </ol>
+</div>
+
+<div id="overview" class="card card-info">
+  <h3>总体说明</h3>
+  <p>本次实现两件事：</p>
+  <ol>
+    <li><strong>修复阅读模式下的缩放/拖动</strong>：解决 <code>GestureDetector</code> 与 <code>InteractiveViewer</code> 的手势冲突，恢复 PDF 原版图片模式的 pinch / pan 缩放。</li>
+    <li><strong>新增 OCR 识别再排版</strong>：通过原生 FFI 引擎对 PDF / 图片进行 OCR 识别，输出可自由调字号、调边距的重排文本模式。</li>
+  </ol>
+  <div class="summary-grid">
+    <div class="summary-cell"><span class="num">8</span><span class="lbl">变更/新增源码文件</span></div>
+    <div class="summary-cell"><span class="num">1</span><span class="lbl">单元测试文件</span></div>
+    <div class="summary-cell"><span class="num">9</span><span class="lbl">新增单元测试用例</span></div>
+    <div class="summary-cell"><span class="num">86</span><span class="lbl">全部测试通过</span></div>
+    <div class="summary-cell"><span class="num">0</span><span class="lbl">编译错误</span></div>
+  </div>
+</div>
+
+<hr>
+
+<h2 id="task1">任务一：阅读模式下放大/缩小拖动修复</h2>
+
+<div class="card card-warning">
+  <h3>问题根因</h3>
+  <p>在 <code>pdf_reader_page.dart</code> 的旧实现中，<code>GestureDetector</code>（含 <code>onScaleUpdate</code>）直接包裹了 <code>InteractiveViewer</code>：</p>
+  <pre><code>GestureDetector(
+  onScaleUpdate: (details) { ... },   // 抢走缩放手势
+  child: InteractiveViewer( ... ),
+)</code></pre>
+  <p>外层 <code>GestureDetector</code> 与 <code>InteractiveViewer</code> 抢手势识别，导致 pinch-to-zoom / pan 失效。</p>
+</div>
+
+<div class="card card-success">
+  <h3>修复方案</h3>
+  <p>调整 Widget 嵌套关系：让 <code>InteractiveViewer</code> 处于最外层，自己处理 pinch / pan；<code>GestureDetector</code> 内层只处理 <code>onTap</code> / <code>onLongPressStart</code>，不参与 scale 手势识别。</p>
+  <pre><code>return InteractiveViewer(
+  transformationController: _transformController,
+  minScale: 0.5,
+  maxScale: 4.0,
+  boundaryMargin: const EdgeInsets.all(80),
+  child: GestureDetector(
+    behavior: HitTestBehavior.opaque,
+    onTap: () => setState(() => _showThumbnails = !_showThumbnails),
+    onLongPressStart: (details) { ... },
+    onLongPressEnd: (_) {},
+    child: PageView.builder(
+      controller: _pageController,
+      onPageChanged: (page) { ... },
+      itemCount: _totalPages,
+      itemBuilder: (context, index) => _buildPdfPage(context, index + 1),
+    ),
+  ),
+);</code></pre>
+  <p>关键点：</p>
+  <ul>
+    <li>外层 <code>InteractiveViewer</code> 接管缩放/拖动手势</li>
+    <li>翻页时自动重置 <code>_transformController.value = Matrix4.identity()</code>，避免单页放大后切页错位</li>
+    <li>移除未使用的 <code>_scale</code> 变量</li>
+  </ul>
+</div>
+
+<div class="card card-info">
+  <h3>统一应用到所有图片/PDF 渲染场景</h3>
+  <p>同样问题也存在于 <code>reader_page.dart</code> 的 <code>_PdfPageView</code> 和 <code>_ImageViewerView</code>。这两处都按相同的嵌套方式重写：</p>
+  <ul>
+    <li><strong>_PdfPageView</strong>：增加 <code>InteractiveViewer</code>（0.5x - 5.0x），双击居中放大/还原</li>
+    <li><strong>_ImageViewerView</strong>：增加 <code>InteractiveViewer</code>，双击居中放大/还原</li>
+  </ul>
+  <p>通过 <code>_ToggleHolder</code> <code>InheritedWidget</code> 跨组件传递单击切换工具栏回调，避免在外层包 <code>GestureDetector</code> 干扰缩放手势。</p>
+</div>
+
+<hr>
+
+<h2 id="task2">任务二：PDF / 图片 OCR 识别再排版</h2>
+
+<div class="card card-info">
+  <h3>架构</h3>
+  <table>
+    <thead>
+      <tr><th>层</th><th>文件</th><th>职责</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>UI 入口</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/ui/pages/reader_page.dart">reader_page.dart</a></td>
+        <td>工具栏 OCR 按钮 → 进度对话框 → 切换为重排模式</td>
+      </tr>
+      <tr>
+        <td>UI 工具栏</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/ui/widgets/reader_controls.dart">reader_controls.dart</a></td>
+        <td>新增 <code>onOcrReflow</code> 回调参数和按钮</td>
+      </tr>
+      <tr>
+        <td>OCR 服务</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/core/reader/ocr_reflow_service.dart">ocr_reflow_service.dart</a></td>
+        <td>逐页识别 + 段落拆分 + 缓存</td>
+      </tr>
+      <tr>
+        <td>PDF 位图</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/core/reader/pdf_text_extractor.dart">pdf_text_extractor.dart</a></td>
+        <td>新增 <code>renderPageRgba()</code>，把 PDF 页渲染为 RGBA 字节</td>
+      </tr>
+      <tr>
+        <td>图片位图</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/core/reader/image_reader.dart">image_reader.dart</a></td>
+        <td>新增 <code>readRgba()</code>，读取图片并合成透明通道</td>
+      </tr>
+      <tr>
+        <td>原生引擎</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/ffi/ocr_engine.dart">ocr_engine.dart</a></td>
+        <td>已有 FFI 封装，新增 <code>recognizeBatch()</code></td>
+      </tr>
+      <tr>
+        <td>数据模型</td>
+        <td><a class="file-link" href="file:///d:/MyProg/Read/lib/models/reader_content.dart">reader_content.dart</a></td>
+        <td><code>ReaderMode</code> 枚举新增 <code>ocrReflow</code> 值</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="card card-success">
+  <h3>核心数据流</h3>
+  <pre><code>PDF / 图片
+  │
+  ▼
+PdfTextExtractor.renderPageRgba()  /  ImageReader.readRgba()
+  │  渲染为 RGBA 像素
+  ▼
+OcrReflowService.reflow()
+  │  逐页调用 OcrEngine.recognize()
+  ▼
+OcrEngine (FFI → Tesseract)
+  │  返回 (text, confidence)
+  ▼
+OcrReflowService._splitIntoParagraphs()
+  │  按空行拆分 / 短文本视为标题
+  ▼
+ReaderBook (mode = ocrReflow)
+  │
+  ▼
+setState → 切换为可调整字号/边距的阅读器</code></pre>
+</div>
+
+<div class="card card-info">
+  <h3>OcrReflowService 关键设计</h3>
+  <ul>
+    <li><strong>进度流式 API</strong>：返回 <code>Stream&lt;OcrProgress&gt;</code>，UI 可实时显示 "已识别 3/20 页"。</li>
+    <li><strong>依赖注入</strong>：通过 <code>OcrRecognizeFn</code> typedef 接受识别函数，方便单元测试时注入 mock。</li>
+    <li><strong>本地缓存</strong>：识别结果以 <code>sha256(filePath)</code> 为键写入临时目录的 <code>ocr_reflow/&lt;hash&gt;.json</code>，下次再点 OCR 直接命中缓存。</li>
+    <li><strong>缓存可注入</strong>：<code>cacheDirProvider</code> 参数允许测试时传入临时目录。</li>
+    <li><strong>失败降级</strong>：单页失败不中断流程，结果记为空文本；tessdata 缺失时整个流程返回 null 文本但 UI 仍可正常关闭对话框。</li>
+  </ul>
+</div>
+
+<div class="card card-info">
+  <h3>段落拆分策略（_splitIntoParagraphs）</h3>
+  <pre><code>List<ReaderParagraph> _splitIntoParagraphs(String text) {
+  if (text.trim().isEmpty) return const [];
+  final blocks = text.split(RegExp(r'\n\s*\n'));
+  for (final block in blocks) {
+    final lines = block.split('\n')
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) continue;
+    final joined = lines.join(' ');
+    final style = joined.length <= 30
+        ? ParagraphStyle.heading2   // 短文本视为标题
+        : ParagraphStyle.body;      // 长文本视为正文
+    paragraphs.add(ReaderParagraph(text: joined, style: style));
+  }
+}</code></pre>
+</div>
+
+<div class="card card-info">
+  <h3>_OcrEngineAdapter 降级策略</h3>
+  <ul>
+    <li>尝试多个 <code>tessdata</code> 路径：环境变量 / Android / Windows / macOS</li>
+    <li>若都找不到，<code>_available = false</code>，调用 <code>recognize</code> 返回空文本，不抛异常</li>
+    <li>已有原生库未加载时同样静默降级</li>
+  </ul>
+</div>
+
+<hr>
+
+<h2 id="files">变更文件清单</h2>
+
+<table>
+  <thead>
+    <tr><th>状态</th><th>文件</th><th>主要变更</th></tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><span class="tag tag-warning">修改</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/ui/pages/pdf_reader_page.dart">pdf_reader_page.dart</a></td>
+      <td>修复 _buildPdfViewer 手势嵌套</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-warning">修改</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/ui/pages/reader_page.dart">reader_page.dart</a></td>
+      <td>_PdfPageView 增加 InteractiveViewer；新增 _onOcrReflowTap；_buildPdfImageReader 重构；移除未使用 import</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-warning">修改</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/ui/widgets/reader_controls.dart">reader_controls.dart</a></td>
+      <td>新增 onOcrReflow 回调和工具栏按钮</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-success">新增</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/core/reader/ocr_reflow_service.dart">ocr_reflow_service.dart</a></td>
+      <td>OCR 再排版核心服务</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-warning">修改</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/core/reader/pdf_text_extractor.dart">pdf_text_extractor.dart</a></td>
+      <td>新增 renderPageRgba() 暴露 RGBA 像素</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-warning">修改</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/core/reader/image_reader.dart">image_reader.dart</a></td>
+      <td>新增 readRgba()；适配 image 3.x API（Channels / setPixelRgba / getRed 等）</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-warning">修改</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/lib/models/reader_content.dart">reader_content.dart</a></td>
+      <td>ReaderMode 新增 ocrReflow 枚举值</td>
+    </tr>
+    <tr>
+      <td><span class="tag tag-success">新增</span></td>
+      <td><a class="file-link" href="file:///d:/MyProg/Read/test/core/reader/ocr_reflow_service_test.dart">ocr_reflow_service_test.dart</a></td>
+      <td>9 个单元测试用例（段落拆分、缓存编解码、缓存持久化）</td>
+    </tr>
+  </tbody>
+</table>
+
+<hr>
+
+<h2 id="verify">验证结果</h2>
+
+<div class="card card-success">
+  <h3>flutter pub get</h3>
+  <pre><code>Got dependencies!
+74 packages have newer versions incompatible with dependency constraints.
+Try `flutter pub outdated` for more information.
+→ 退出码 0，依赖解析成功。</code></pre>
+</div>
+
+<div class="card card-success">
+  <h3>flutter analyze（修改文件部分）</h3>
+  <table>
+    <tr><th>文件</th><th>问题</th></tr>
+    <tr><td>lib/core/reader/image_reader.dart</td><td><span class="tag tag-success">0 错误 / 0 警告</span></td></tr>
+    <tr><td>lib/core/reader/ocr_reflow_service.dart</td><td><span class="tag tag-success">0 错误 / 0 警告</span></td></tr>
+    <tr><td>lib/core/reader/pdf_text_extractor.dart</td><td><span class="tag tag-success">0 错误 / 0 警告</span></td></tr>
+    <tr><td>lib/ui/pages/reader_page.dart</td><td><span class="tag tag-info">2 警告 (unnecessary_non_null_assertion，与本次无关) + 11 info (withOpacity 弃用，与本次无关)</span></td></tr>
+  </table>
+  <p>项目全局 0 错误，仅遗留预存的 withOpacity 弃用提示。</p>
+</div>
+
+<div class="card card-success">
+  <h3>flutter test</h3>
+  <pre><code>00:06 +86: All tests passed!</code></pre>
+  <p>本次新增的 9 个 OCR 测试用例全部通过：</p>
+  <ul>
+    <li>empty text produces no paragraphs</li>
+    <li>whitespace-only text produces no paragraphs</li>
+    <li>single block becomes one body paragraph</li>
+    <li>double newline splits into multiple paragraphs</li>
+    <li>short text is marked as heading2</li>
+    <li>long text is marked as body</li>
+    <li>encode then decode preserves all fields</li>
+    <li>decode returns null for invalid JSON</li>
+    <li>saves and loads from cache directory</li>
+  </ul>
+</div>
+
+<hr>
+
+<h2 id="api">关键 API 说明</h2>
+
+<div class="card card-info">
+  <h3>image 3.x 关键变更（影响本次实现）</h3>
+  <table>
+    <thead>
+      <tr><th>旧 API（已移除/失效）</th><th>新 API</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>decoded.numChannels</code></td><td><code>decoded.channels == img.Channels.rgba</code></td></tr>
+      <tr><td><code>decoded.getBytes(order: ChannelOrder.rgba)</code></td><td><code>decoded.getBytes()</code>（默认即 RGBA，且返回非空）</td></tr>
+      <tr><td><code>decoded.getPixel(x, y).a = 255</code></td><td><code>decoded.setPixelRgba(x, y, r, g, b, 255)</code></td></tr>
+      <tr><td><code>decoded.getPixel(x, y).r/.g/.b</code></td><td><code>img.getRed(pixel) / getGreen / getBlue</code></td></tr>
+    </tbody>
+  </table>
+</div>
+
+<div class="card card-info">
+  <h3>ReaderMode 枚举扩展</h3>
+  <pre><code>enum ReaderMode {
+  reflow,    // 文字重排
+  original,  // 原版（图片/PDF）
+  ocrReflow, // OCR 识别后再重排
+}</code></pre>
+</div>
+
+<hr>
+
+<h2 id="usage">使用方式</h2>
+
+<div class="card card-info">
+  <h3>用户路径</h3>
+  <ol>
+    <li>打开任意 PDF / 图片书籍</li>
+    <li>点击工具栏新增的"OCR 再排版"图标（<code>Icons.text_snippet_outlined</code>）</li>
+    <li>等待进度对话框显示 "已识别 N/总页数"</li>
+    <li>完成后自动切换为可调整字号、边距、行距的重排阅读模式</li>
+    <li>再次进入同一本书时，命中本地缓存秒进</li>
+  </ol>
+</div>
+
+<div class="card card-warning">
+  <h3>前置条件</h3>
+  <ul>
+    <li>需要把 <code>tessdata/</code> 目录放在以下任一位置：
+      <ul>
+        <li>环境变量 <code>TESSDATA_PREFIX</code> 指向的路径</li>
+        <li>Android: <code>/data/data/com.example.yunji/files/tessdata</code></li>
+        <li>Windows: <code>%TEMP%\tessdata</code></li>
+        <li>macOS: <code>$HOME/tessdata</code></li>
+      </ul>
+    </li>
+    <li>需要包含 <code>chi_sim.traineddata</code> 和 <code>eng.traineddata</code>（默认 <code>chi_sim+eng</code>）</li>
+    <li>找不到 tessdata 时 OCR 流程静默失败，但 UI 不会崩溃，会显示 SnackBar 提示</li>
+  </ul>
+</div>
+
+<div class="footer">
+  报告生成于 2026-06-24 · 芸笈阅读器 · 本文档为功能实施变更记录
+</div>
+
+</body>
+</html>

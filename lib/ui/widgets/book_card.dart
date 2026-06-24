@@ -66,7 +66,9 @@ class BookCard extends StatelessWidget {
               child: Stack(
                 children: [
                   _buildCover(theme),
-                  // 进度条 overlay（封面底部）
+                  // 封面底部标题覆盖层（半透明深色底 + 标题）
+                  _buildCoverTitleOverlay(theme, alignBottom: true),
+                  // 进度条 overlay（封面底部，置于标题之上）
                   _buildCoverProgressOverlay(theme),
                   // 格式标签（右下角）
                   _buildFormatBadge(theme),
@@ -138,7 +140,13 @@ class BookCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               child: AspectRatio(
                 aspectRatio: 2 / 3,
-                child: _buildCover(theme),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _buildCover(theme),
+                    _buildCoverTitleOverlay(theme, alignBottom: true),
+                  ],
+                ),
               ),
             ),
             // 选中标记
@@ -188,7 +196,13 @@ class BookCard extends StatelessWidget {
               child: SizedBox(
                 width: 60,
                 height: 84,
-                child: _buildCover(theme),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    _buildCover(theme),
+                    _buildCoverTitleOverlay(theme),
+                  ],
+                ),
               ),
             ),
             const SizedBox(width: 14),
@@ -298,6 +312,55 @@ class BookCard extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // 封面标题覆盖层（半透明渐变底 + 标题）
+  // ============================================================
+
+  /// 在封面上叠加标题：底部渐变蒙层 + 标题文字
+  /// - 真实封面图：底部渐变保证标题清晰可读
+  /// - 兜底封面：底部条状背景，避免遮挡中心图标
+  Widget _buildCoverTitleOverlay(ThemeData theme, {bool alignBottom = true}) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(8, 14, 8, 6),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Colors.transparent,
+              Colors.black.withOpacity(0.65),
+            ],
+            stops: const [0.0, 0.6],
+          ),
+        ),
+        child: Text(
+          book.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            height: 1.15,
+            letterSpacing: 0.2,
+            shadows: [
+              Shadow(
+                color: Colors.black54,
+                blurRadius: 2,
+                offset: Offset(0, 1),
+              ),
+            ],
+          ),
         ),
       ),
     );

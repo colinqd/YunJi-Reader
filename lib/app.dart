@@ -13,6 +13,7 @@ import 'state/library_state.dart';
 import 'ui/pages/book_detail_page.dart';
 import 'ui/pages/bookshelf_page.dart';
 import 'ui/pages/reader_page.dart';
+import 'ui/pages/reader_settings_page.dart';
 import 'ui/pages/search_page.dart';
 import 'ui/pages/settings_page.dart';
 import 'ui/theme/app_theme.dart';
@@ -64,6 +65,10 @@ GoRouter buildRouter() {
         },
       ),
       GoRoute(
+        path: '/reader-settings',
+        builder: (context, state) => const ReaderSettingsPage(),
+      ),
+      GoRoute(
         path: '/book/:bookId',
         builder: (context, state) {
           final bookId = state.pathParameters['bookId']!;
@@ -97,6 +102,15 @@ class _BackPressHandler extends StatefulWidget {
 class _BackPressHandlerState extends State<_BackPressHandler> {
   DateTime? _lastBackPress;
 
+  // 左滑手势识别：左滑初速度阈值（像素/秒）与最小位移阈值（像素）
+  // 同时满足「速度向左」或「位移向左且方向向左」任一条件即视为左滑
+  static const double _leftSwipeVelocityThreshold = 350.0;
+  static const double _leftSwipeDistanceThreshold = 120.0;
+
+  // 横向拖拽追踪：起点 X 与最近一次更新 X
+  double _dragStartX = 0;
+  double _dragLastX = 0;
+
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -108,10 +122,17 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
 
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
+      onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
 
         final currentIndex = widget.navigationShell.currentIndex;
+        final router = GoRouter.of(context);
+
+        // 1. 优先尝试 pop 当前顶层页面（reader、book detail 等）
+        if (router.canPop()) {
+          router.pop();
+          return;
+        }
 
         if (currentIndex == 0) {
           // 主页面（书架页）- 双击返回退出应用
@@ -131,12 +152,35 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
               ),
             );
         } else {
-          // 非主页面（搜索、设置）- 回退到主页面
+          // 当前在搜索或设置分支 → 回到书架
           widget.navigationShell.goBranch(0);
         }
       },
       child: Scaffold(
-        body: widget.navigationShell,
+        // 在 body 上叠加左滑手势识别，底部 NavigationBar 不参与，
+        // 避免误触退出/回退。
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragStart: (details) {
+            _dragStartX = details.localPosition.dx;
+            _dragLastX = _dragStartX;
+          },
+          onHorizontalDragUpdate: (details) {
+            _dragLastX = details.localPosition.dx;
+          },
+          onHorizontalDragEnd: (details) {
+            final velocity = details.primaryVelocity ?? 0;
+            // 横向位移：负值表示向左
+            final distance = _dragLastX - _dragStartX;
+            final isLeftward = distance < 0;
+            // 判定为左滑：离手时向左初速度超过阈值，或位移足够大且方向向左
+            if (velocity <= -_leftSwipeVelocityThreshold ||
+                (isLeftward && distance <= -_leftSwipeDistanceThreshold)) {
+              _handleLeftSwipe();
+            }
+          },
+          child: widget.navigationShell,
+        ),
         bottomNavigationBar: isWideScreen
             ? null
             : NavigationBar(
@@ -167,6 +211,44 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
               ),
       ),
     );
+  }
+
+  /// 处理左滑手势：
+  /// 1. 若当前有可弹出的页面（reader、book detail 等）→ 弹出返回上一级
+  /// 2. 若当前位于搜索或设置分支 → 回到书架
+  /// 3. 若当前已在书架首页 → 退出应用
+  void _handleLeftSwipe() {
+    final currentIndex = widget.navigationShell.currentIndex;
+    final router = GoRouter.of(context);
+
+    // 1. 优先尝试 pop 当前顶层页面（如 reader、book detail）
+    if (router.canPop()) {
+      router.pop();
+      return;
+    }
+
+    // 2. 当前在搜索或设置分支（branch 1/2）→ 切到书架
+    if (currentIndex != 0) {
+      widget.navigationShell.goBranch(0);
+      return;
+    }
+
+    // 3. 当前已在书架首页 → 双击返回退出应用
+    final now = DateTime.now();
+    if (_lastBackPress != null &&
+        now.difference(_lastBackPress!) < const Duration(seconds: 2)) {
+      SystemNavigator.pop();
+      return;
+    }
+    _lastBackPress = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('再按一次左滑退出芸笈'),
+          duration: Duration(seconds: 2),
+        ),
+      );
   }
 }
 

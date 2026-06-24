@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:image/image.dart' as img;
 import 'package:logging/logging.dart';
 import 'package:pdfx/pdfx.dart' as pdfx;
 
@@ -8,6 +9,19 @@ import '../../models/book.dart' show BookFormat;
 import '../../models/reader_content.dart';
 
 final _logger = Logger('PdfTextExtractor');
+
+/// 渲染后的 RGBA 像素数据，供 OCR 引擎使用
+class RgbaBitmap {
+  final Uint8List pixels;
+  final int width;
+  final int height;
+
+  const RgbaBitmap({
+    required this.pixels,
+    required this.width,
+    required this.height,
+  });
+}
 
 class PdfTextExtractor {
   /// 解析 PDF 文件，返回阅读内容模型
@@ -100,6 +114,45 @@ class PdfTextExtractor {
       return pageImage?.bytes;
     } catch (e) {
       _logger.warning('PDF render failed for page $pageNumber: $e');
+      return null;
+    }
+  }
+
+  /// 渲染 PDF 指定页为 RGBA 位图，供 OCR 引擎使用
+  static Future<RgbaBitmap?> renderPageRgba(
+    String filePath,
+    int pageNumber, {
+    double width = 1080,
+  }) async {
+    try {
+      final pdfDoc = await pdfx.PdfDocument.openFile(filePath);
+      final page = await pdfDoc.getPage(pageNumber);
+      final pageHeight = width * page.height / page.width;
+
+      // 先用 png 格式渲染，再用 image 包解码为 RGBA 像素
+      final pageImage = await page.render(
+        width: width,
+        height: pageHeight,
+        format: pdfx.PdfPageImageFormat.png,
+        backgroundColor: '#FFFFFF',
+      );
+
+      await page.close();
+      await pdfDoc.close();
+
+      final bytes = pageImage?.bytes;
+      if (bytes == null) return null;
+      final decoded = img.decodeImage(bytes);
+      if (decoded == null) return null;
+      // image 3.x 的 getBytes 默认返回 RGBA
+      final rgba = decoded.getBytes();
+      return RgbaBitmap(
+        pixels: rgba,
+        width: decoded.width,
+        height: decoded.height,
+      );
+    } catch (e) {
+      _logger.warning('PDF RGBA render failed for page $pageNumber: $e');
       return null;
     }
   }

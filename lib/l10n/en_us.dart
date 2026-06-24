@@ -118,6 +118,58 @@ class EnLocalizations implements AppLocalizations {
   String get readerSettings => 'Reader settings';
   @override
   String get readerProgress => 'Reading progress';
+  @override
+  String get readerBack => 'Back';
+  @override
+  String get readerToc => 'Table of contents';
+  @override
+  String get readerSearch => 'Search in book';
+  @override
+  String get readerAddBookmark => 'Add bookmark';
+  @override
+  String get readerViewBookmarks => 'View Bookmarks';
+  @override
+  String get readerViewHighlights => 'View Highlights';
+  @override
+  String get readerTheme => 'Reader Theme';
+  @override
+  String get readerTocHeader => 'Table of Contents';
+  @override
+  String get readerParagraphSpacing => 'Paragraph spacing';
+  @override
+  String get readerMarginLabel => 'Page margins';
+  @override
+  String get readerMarginTop => 'T';
+  @override
+  String get readerMarginBottom => 'B';
+  @override
+  String get readerMarginLeft => 'L';
+  @override
+  String get readerMarginRight => 'R';
+  @override
+  String get readerFontSerif => 'Source Han Serif';
+  @override
+  String get readerFontSans => 'Source Han Sans';
+  @override
+  String get readerFontSystem => 'System Default';
+  @override
+  String get readerShowProgressBar => 'Show reading progress bar';
+  @override
+  String get readerShowBatteryTime => 'Show battery & time';
+  @override
+  String get readerEnableTts => 'Enable text-to-speech';
+  @override
+  String get readerEnableAutoScroll => 'Enable auto scroll';
+  @override
+  String get readerAutoScrollSpeed => 'Auto scroll speed';
+  @override
+  String get readerZoomIn => 'Zoom in';
+  @override
+  String get readerZoomOut => 'Zoom out';
+  @override
+  String get readerZoomReset => 'Reset zoom';
+  @override
+  String get readerCustomTheme => 'Custom';
 
   @override
   String get searchHint => 'Search books';

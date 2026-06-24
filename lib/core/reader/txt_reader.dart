@@ -87,30 +87,114 @@ class TxtReader {
   static Future<String> _readWithEncoding(File file) async {
     final bytes = await file.readAsBytes();
 
-    // 尝试 UTF-8
-    try {
+    // 1. 检查 BOM
+    if (bytes.length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) {
+      return String.fromCharCodes(bytes.sublist(3));
+    }
+    if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+      return String.fromCharCodes(bytes.sublist(2));
+    }
+    if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+      return _decodeUtf16Be(bytes.sublist(2));
+    }
+
+    // 2. 统计非 ASCII 字节比例（ASCII < 128）
+    int nonAscii = 0;
+    int highBytes = 0; // 0x80-0xFF
+    final sample = bytes.length > 65536 ? bytes.sublist(0, 65536) : bytes;
+    for (final b in sample) {
+      if (b >= 0x80) {
+        nonAscii++;
+        highBytes++;
+      }
+    }
+    final highRatio = sample.isEmpty ? 0.0 : highBytes / sample.length;
+
+    // 3. 尝试 UTF-8 严格解码（必须是合法 UTF-8 序列）
+    if (_isValidUtf8(bytes)) {
       final content = String.fromCharCodes(bytes);
-      // 检查是否有乱码（大量替换字符）
-      final replacementCount = '�'.allMatches(content).length;
-      if (replacementCount < bytes.length ~/ 100) {
-        return content;
+      // 如果大部分内容是 ASCII（高字节比例 < 5%），直接接受 UTF-8
+      if (highRatio < 0.05) return content;
+      // 否则可能是 UTF-8 中文（合法 UTF-8 序列）也接受
+      return content;
+    }
+
+    // 4. UTF-8 失败，尝试 GBK（最高优先级，因为中文最常见）
+    try {
+      final content = await _decodeGbk(bytes);
+      if (content != null && content.isNotEmpty) {
+        // GBK 文本几乎都是高字节
+        if (highRatio > 0.2) return content;
       }
     } catch (_) {}
 
-    // 尝试 GBK
+    // 5. 尝试 GB18030（GBK 超集）
     try {
-      final content = await _decodeGbk(bytes);
-      if (content != null) return content;
+      final content = await CharsetConverter.decode('GB18030', Uint8List.fromList(bytes));
+      if (content != null && content.isNotEmpty && highRatio > 0.2) return content;
     } catch (_) {}
 
-    // 尝试 Big5
+    // 6. 尝试 Big5（繁体中文）
     try {
       final content = await _decodeBig5(bytes);
-      if (content != null) return content;
+      if (content != null && content.isNotEmpty && highRatio > 0.2) return content;
     } catch (_) {}
 
-    // 回退到 UTF-8（可能有乱码）
+    // 7. 尝试 UTF-16 LE
+    if (bytes.length % 2 == 0) {
+      try {
+        final result = _decodeUtf16Le(bytes);
+        if (result.isNotEmpty) return result;
+      } catch (_) {}
+    }
+
+    // 8. 回退：返回 UTF-8 字符串（可能乱码）
     return String.fromCharCodes(bytes);
+  }
+
+  /// 严格检查是否为合法 UTF-8
+  static bool _isValidUtf8(List<int> bytes) {
+    int i = 0;
+    while (i < bytes.length) {
+      final b = bytes[i];
+      if (b < 0x80) {
+        i++;
+      } else if ((b & 0xE0) == 0xC0) {
+        if (i + 1 >= bytes.length) return false;
+        if ((bytes[i + 1] & 0xC0) != 0x80) return false;
+        i += 2;
+      } else if ((b & 0xF0) == 0xE0) {
+        if (i + 2 >= bytes.length) return false;
+        if ((bytes[i + 1] & 0xC0) != 0x80) return false;
+        if ((bytes[i + 2] & 0xC0) != 0x80) return false;
+        i += 3;
+      } else if ((b & 0xF8) == 0xF0) {
+        if (i + 3 >= bytes.length) return false;
+        if ((bytes[i + 1] & 0xC0) != 0x80) return false;
+        if ((bytes[i + 2] & 0xC0) != 0x80) return false;
+        if ((bytes[i + 3] & 0xC0) != 0x80) return false;
+        i += 4;
+      } else {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  static String _decodeUtf16Le(List<int> bytes) {
+    final result = StringBuffer();
+    for (int i = 0; i + 1 < bytes.length; i += 2) {
+      result.writeCharCode(bytes[i] | (bytes[i + 1] << 8));
+    }
+    return result.toString();
+  }
+
+  static String _decodeUtf16Be(List<int> bytes) {
+    final result = StringBuffer();
+    for (int i = 0; i + 1 < bytes.length; i += 2) {
+      result.writeCharCode((bytes[i] << 8) | bytes[i + 1]);
+    }
+    return result.toString();
   }
 
   /// GBK 解码

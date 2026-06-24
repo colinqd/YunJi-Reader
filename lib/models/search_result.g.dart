@@ -40,5 +40,10 @@ const _$BookFormatEnumMap = {
   BookFormat.fb2: 'fb2',
   BookFormat.djvu: 'djvu',
   BookFormat.comic: 'comic',
+  BookFormat.docx: 'docx',
+  BookFormat.markdown: 'markdown',
+  BookFormat.html: 'html',
+  BookFormat.image: 'image',
+  BookFormat.audio: 'audio',
   BookFormat.unknown: 'unknown',
 };

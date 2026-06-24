@@ -54,48 +54,48 @@ class BookGrid extends ConsumerWidget {
 
     switch (density) {
       case BookshelfDensity.compact:
+        if (width < 360) return isLandscape ? 5 : 4;
+        if (width < 600) return isLandscape ? 6 : 5;
+        if (width < 840) return isLandscape ? 7 : 6;
+        if (width < 1200) return isLandscape ? 8 : 7;
+        return isLandscape ? 10 : 9;
+
+      case BookshelfDensity.comfortable:
         if (width < 360) return isLandscape ? 4 : 3;
         if (width < 600) return isLandscape ? 5 : 4;
         if (width < 840) return isLandscape ? 6 : 5;
         if (width < 1200) return isLandscape ? 7 : 6;
-        return isLandscape ? 9 : 8;
-
-      case BookshelfDensity.comfortable:
-        if (width < 360) return isLandscape ? 3 : 2;
-        if (width < 600) return isLandscape ? 4 : 3;
-        if (width < 840) return isLandscape ? 5 : 4;
-        if (width < 1200) return isLandscape ? 6 : 5;
-        return isLandscape ? 7 : 6;
+        return isLandscape ? 8 : 7;
 
       case BookshelfDensity.coverOnly:
-        if (width < 360) return isLandscape ? 3 : 2;
-        if (width < 600) return isLandscape ? 4 : 3;
-        if (width < 840) return isLandscape ? 5 : 4;
-        if (width < 1200) return isLandscape ? 6 : 5;
-        return isLandscape ? 7 : 6;
+        if (width < 360) return isLandscape ? 4 : 3;
+        if (width < 600) return isLandscape ? 5 : 4;
+        if (width < 840) return isLandscape ? 6 : 5;
+        if (width < 1200) return isLandscape ? 7 : 6;
+        return isLandscape ? 8 : 7;
 
       case BookshelfDensity.adaptive:
-        const minCardWidth = 110.0;
+        const minCardWidth = 90.0;
         const horizontalPadding = 32.0;
-        const spacing = 10.0;
+        const spacing = 8.0;
         final availableWidth = width - horizontalPadding;
         final rawColumns = ((availableWidth + spacing) / (minCardWidth + spacing)).floor();
-        return rawColumns.clamp(isLandscape ? 4 : 2, isLandscape ? 12 : 8);
+        return rawColumns.clamp(isLandscape ? 5 : 3, isLandscape ? 12 : 9);
     }
   }
 
   double _childAspectRatio(int columns, double width) {
     switch (density) {
       case BookshelfDensity.compact:
-        return 1 / 1.5;
+        return 1 / 1.55;
       case BookshelfDensity.comfortable:
-        return 2 / 3.5;
+        return 2 / 3.4;
       case BookshelfDensity.coverOnly:
         return 2 / 3;
       case BookshelfDensity.adaptive:
-        if (columns >= 7) return 1 / 1.35;
-        if (columns >= 5) return 1 / 1.45;
-        return 1 / 1.55;
+        if (columns >= 7) return 1 / 1.4;
+        if (columns >= 5) return 1 / 1.5;
+        return 1 / 1.6;
     }
   }
 
@@ -290,7 +290,7 @@ class BookGrid extends ConsumerWidget {
         if (isSelecting) {
           ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
         } else {
-          context.go('/reader/${book.id}');
+          context.push('/reader/${book.id}');
         }
       },
       onLongPress: () {

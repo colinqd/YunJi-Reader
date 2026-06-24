@@ -58,6 +58,9 @@ class ReaderChapter {
 enum ReaderMode {
   reflow,
   original,
+  /// OCR 识别后重新排版的模式：底层不再使用 PDF/图片原始位图，
+  /// 而是使用 OCR 引擎从图片中识别出的可重排文本。
+  ocrReflow,
 }
 
 /// 统一阅读内容模型

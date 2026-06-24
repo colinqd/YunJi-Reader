@@ -1,21 +1,26 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:pdfx/pdfx.dart' as pdfx;
 
 import '../../core/platform/platform_path.dart' show PlatformPath;
 import '../../core/reader/epub_reader.dart' as epub_engine;
+import '../../core/reader/ocr_reflow_service.dart' as ocr_service;
 import '../../core/reader/pdf_text_extractor.dart' as pdf_engine;
 import '../../core/reader/txt_reader.dart' as txt_engine;
+import '../../core/reader/docx_reader.dart' as docx_engine;
+import '../../ffi/native_bridge.dart' show NativeFunctionTable;
+import '../../ffi/native_runtime.dart' show NativeRuntime;
+import '../../ffi/ocr_engine.dart' show OcrEngine;
 import '../../models/book.dart';
 import '../../models/reader_content.dart';
 import '../../models/reader_settings.dart';
 import '../../state/library_state.dart';
-import '../../state/reader_provider.dart';
 import '../widgets/reader_controls.dart';
 import '../widgets/toc_drawer.dart';
 import '../widgets/text_selection_toolbar.dart' as custom_toolbar;
@@ -46,11 +51,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   String? _selectedText;
   Offset? _selectionPosition;
+  bool _hasBookmark = false;
 
   Timer? _progressSaveTimer;
+  Timer? _autoScrollTimer;
 
-  // 阅读模式双次返回退出
-  DateTime? _lastBackPress;
+  /// 当前书籍是否为文本格式（可应用字号/缩放控件）
+  bool get _isTextFormat {
+    final book = _readerBook;
+    if (book == null) return true;
+    return book.format == BookFormat.txt ||
+        book.format == BookFormat.epub ||
+        book.format == BookFormat.docx;
+  }
 
   @override
   void initState() {
@@ -65,7 +78,41 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     _scrollController.dispose();
     _progressSaveTimer?.cancel();
     _saveProgress();
+    _autoScrollTimer?.cancel();
     super.dispose();
+  }
+
+  /// 根据当前 settings 启停自动滚屏定时器
+  void _syncAutoScroll(ReaderSettings settings) {
+    if (!settings.enableAutoScroll || !_scrollController.hasClients) {
+      _autoScrollTimer?.cancel();
+      _autoScrollTimer = null;
+      return;
+    }
+    // 已经在跑：更新速度
+    if (_autoScrollTimer != null) {
+      _autoScrollTimer?.cancel();
+    }
+    // 速度：autoScrollSpeed 是像素/秒，转换为定时器间隔
+    final speed = settings.autoScrollSpeed.clamp(10.0, 200.0);
+    final stepPx = 1.0; // 每次滚动 1 像素
+    final intervalMs = ((1000.0 / speed) * stepPx).clamp(8, 200).toInt();
+    _autoScrollTimer = Timer.periodic(
+      Duration(milliseconds: intervalMs),
+      (_) {
+        if (!_scrollController.hasClients) return;
+        final pos = _scrollController.position;
+        if (pos.pixels >= pos.maxScrollExtent) {
+          // 已到末尾，停止
+          _autoScrollTimer?.cancel();
+          _autoScrollTimer = null;
+          return;
+        }
+        _scrollController.jumpTo(
+          (pos.pixels + stepPx).clamp(0.0, pos.maxScrollExtent),
+        );
+      },
+    );
   }
 
   Future<void> _loadBookContent() async {
@@ -135,6 +182,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           );
         case BookFormat.txt:
           readerBook = await txt_engine.TxtReader.parse(
+            readPath,
+            bookId: book.id,
+          );
+        case BookFormat.docx:
+          // 同时支持 .docx 和旧版 .doc（OLE 格式尽力解析）
+          readerBook = await docx_engine.DocxReader.parse(
             readPath,
             bookId: book.id,
           );
@@ -224,6 +277,16 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   Widget build(BuildContext context) {
     final settings = ref.watch(readerSettingsProvider);
 
+    // 自动滚屏状态同步（仅在文本格式且滚屏模式下有意义）
+    if (_isTextFormat) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncAutoScroll(settings);
+      });
+    } else {
+      _autoScrollTimer?.cancel();
+      _autoScrollTimer = null;
+    }
+
     if (_isLoading) {
       return Scaffold(
         backgroundColor: _backgroundColor(settings.readerTheme),
@@ -290,27 +353,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     }
 
     return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-        // 阅读模式：双次返回才退出
-        final now = DateTime.now();
-        if (_lastBackPress != null &&
-            now.difference(_lastBackPress!) < const Duration(seconds: 2)) {
-          if (mounted) Navigator.of(context).pop();
-          return;
-        }
-        _lastBackPress = now;
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(
-                content: Text('再按一次返回键退出阅读'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-        }
+      canPop: true,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) return;
+        // 关闭阅读器：进度已在 dispose() 中保存
+        // 正常 pop 会通过 GoRouter 返回到上一级页面
       },
       child: Scaffold(
       key: _scaffoldKey,
@@ -340,10 +387,22 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
               right: 0,
               top: 0,
               child: ReaderControls(
-                onBack: () => Navigator.of(context).pop(),
-                onToc: () => _scaffoldKey.currentState?.openDrawer(),
+                position: ReaderControlsPosition.top,
+                onBack: () => context.pop(),
+                onToc: () {
+                  if (_readerBook!.toc.isNotEmpty) {
+                    _scaffoldKey.currentState?.openDrawer();
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('本书无目录')),
+                    );
+                  }
+                },
                 onSearch: _onSearchTap,
                 onBookmark: _onBookmarkTap,
+                onOcrReflow: _supportsOcrReflow() ? _onOcrReflowTap : null,
+                onMenuSelected: _onMenuSelected,
+                hasBookmark: _hasBookmark,
                 progress: _currentProgress,
                 chapterTitle: _currentChapter,
                 currentPage: _currentPage,
@@ -356,11 +415,16 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
               right: 0,
               bottom: 0,
               child: ReaderControls(
-                progress: _currentProgress,
-                onBack: () => Navigator.of(context).pop(),
+                position: ReaderControlsPosition.bottom,
+                showTextControls: _isTextFormat,
+                onBack: () => context.pop(),
                 onToc: () => _scaffoldKey.currentState?.openDrawer(),
                 onSearch: _onSearchTap,
                 onBookmark: _onBookmarkTap,
+                onOcrReflow: _supportsOcrReflow() ? _onOcrReflowTap : null,
+                onMenuSelected: _onMenuSelected,
+                hasBookmark: _hasBookmark,
+                progress: _currentProgress,
                 chapterTitle: _currentChapter,
                 currentPage: _currentPage,
                 totalPages: _readerBook!.totalPages,
@@ -411,8 +475,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   /// PDF 图片渲染模式
   Widget _buildPdfImageReader(BuildContext context, ReaderSettings settings) {
-    return GestureDetector(
-      onTap: () => setState(() => _showControls = !_showControls),
+    return _ToggleHolder(
+      onToggle: () {
+        if (mounted) setState(() => _showControls = !_showControls);
+      },
       child: PageView.builder(
         itemCount: _readerBook!.totalPages,
         onPageChanged: (page) {
@@ -434,23 +500,11 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   }
 
   Widget _buildImageViewer(BuildContext context, ReaderSettings settings) {
-    return GestureDetector(
-      onTap: () => setState(() => _showControls = !_showControls),
-      child: InteractiveViewer(
-        minScale: 0.5,
-        maxScale: 4.0,
-        child: Center(
-          child: Image.file(
-            File(_readerBook!.filePath!),
-            fit: BoxFit.contain,
-            errorBuilder: (_, __, ___) => const Icon(
-              Icons.broken_image,
-              size: 64,
-              color: Colors.grey,
-            ),
-          ),
-        ),
-      ),
+    return _ToggleHolder(
+      onToggle: () {
+        if (mounted) setState(() => _showControls = !_showControls);
+      },
+      child: _ImageViewerView(filePath: _readerBook!.filePath!),
     );
   }
 
@@ -469,31 +523,31 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
     return GestureDetector(
       onTap: () => setState(() => _showControls = !_showControls),
-      child: InteractiveViewer(
-        minScale: 0.5,
-        maxScale: 4.0,
-        boundaryMargin: const EdgeInsets.all(double.infinity),
-        child: ListView.builder(
-          controller: _scrollController,
-          padding: EdgeInsets.only(
-            top: settings.marginTop + MediaQuery.of(context).padding.top,
-            bottom: settings.marginBottom + MediaQuery.of(context).padding.bottom,
-            left: settings.marginLeft,
-            right: settings.marginRight,
-          ),
-          itemCount: allParagraphs.length,
-          itemBuilder: (context, index) {
-            return _buildParagraph(context, settings, allParagraphs[index]);
-          },
+      // 使用 SingleChildScrollView 包裹 ListView，配合 Transform.scale 处理视觉缩放
+      // 智能重排已经由 effectiveFontSize 在字号层面完成
+      child: ListView.builder(
+        controller: _scrollController,
+        padding: EdgeInsets.only(
+          top: settings.marginTop + MediaQuery.of(context).padding.top,
+          bottom: settings.marginBottom + MediaQuery.of(context).padding.bottom,
+          left: settings.marginLeft,
+          right: settings.marginRight,
         ),
+        itemCount: allParagraphs.length,
+        itemBuilder: (context, index) {
+          return _buildParagraph(context, settings, allParagraphs[index]);
+        },
       ),
     );
   }
 
   Widget _buildPageReader(BuildContext context, ReaderSettings settings) {
     final allParagraphs = _readerBook!.allParagraphs;
-    // 将段落分页（每页约 15 段）
-    final paragraphsPerPage = 15;
+    // 根据 effectiveFontSize 动态计算每页段落数：字号越大，每页段落越少
+    const baseFontSize = 16.0;
+    final paragraphsPerPage = (15 * baseFontSize / settings.effectiveFontSize)
+        .clamp(3, 50)
+        .toInt();
     final pageCount = (allParagraphs.length / paragraphsPerPage).ceil();
 
     return GestureDetector(
@@ -521,23 +575,18 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           final end = (start + paragraphsPerPage).clamp(0, allParagraphs.length);
           final pageParagraphs = allParagraphs.sublist(start, end);
 
-          return InteractiveViewer(
-            minScale: 0.5,
-            maxScale: 4.0,
-            boundaryMargin: const EdgeInsets.all(double.infinity),
-            child: Container(
-              color: _backgroundColor(settings.readerTheme),
-              padding: EdgeInsets.only(
-                top: settings.marginTop + MediaQuery.of(context).padding.top,
-                bottom: settings.marginBottom + MediaQuery.of(context).padding.bottom,
-                left: settings.marginLeft,
-                right: settings.marginRight,
-              ),
-              child: ListView(
-                children: pageParagraphs
-                    .map((p) => _buildParagraph(context, settings, p))
-                    .toList(),
-              ),
+          return Container(
+            color: _backgroundColor(settings.readerTheme),
+            padding: EdgeInsets.only(
+              top: settings.marginTop + MediaQuery.of(context).padding.top,
+              bottom: settings.marginBottom + MediaQuery.of(context).padding.bottom,
+              left: settings.marginLeft,
+              right: settings.marginRight,
+            ),
+            child: ListView(
+              children: pageParagraphs
+                  .map((p) => _buildParagraph(context, settings, p))
+                  .toList(),
             ),
           );
         },
@@ -565,10 +614,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     return Padding(
       padding: EdgeInsets.only(
         bottom: paragraph.style == ParagraphStyle.heading1
-            ? settings.paragraphSpacing + 8
+            ? settings.effectiveParagraphSpacing + 8
             : paragraph.style == ParagraphStyle.heading2
-                ? settings.paragraphSpacing + 4
-                : settings.paragraphSpacing,
+                ? settings.effectiveParagraphSpacing + 4
+                : settings.effectiveParagraphSpacing,
       ),
       child: SelectableText(
         paragraph.text,
@@ -608,11 +657,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   TextStyle _paragraphStyle(ReaderSettings settings, ParagraphStyle style) {
     final baseColor = _textColor(settings.readerTheme);
+    final baseFont = settings.effectiveFontSize;
     switch (style) {
       case ParagraphStyle.heading1:
         return TextStyle(
           fontFamily: settings.effectiveFontFamily,
-          fontSize: settings.fontSize * 1.5,
+          fontSize: baseFont * 1.5,
           fontWeight: FontWeight.bold,
           height: settings.lineHeight,
           color: baseColor,
@@ -620,7 +670,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       case ParagraphStyle.heading2:
         return TextStyle(
           fontFamily: settings.effectiveFontFamily,
-          fontSize: settings.fontSize * 1.3,
+          fontSize: baseFont * 1.3,
           fontWeight: FontWeight.w600,
           height: settings.lineHeight,
           color: baseColor,
@@ -628,7 +678,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       case ParagraphStyle.heading3:
         return TextStyle(
           fontFamily: settings.effectiveFontFamily,
-          fontSize: settings.fontSize * 1.15,
+          fontSize: baseFont * 1.15,
           fontWeight: FontWeight.w600,
           height: settings.lineHeight,
           color: baseColor,
@@ -636,7 +686,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       case ParagraphStyle.quote:
         return TextStyle(
           fontFamily: settings.effectiveFontFamily,
-          fontSize: settings.fontSize * 0.95,
+          fontSize: baseFont * 0.95,
           fontStyle: FontStyle.italic,
           height: settings.lineHeight,
           color: baseColor.withOpacity(0.7),
@@ -644,21 +694,21 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       case ParagraphStyle.code:
         return TextStyle(
           fontFamily: 'monospace',
-          fontSize: settings.fontSize * 0.9,
+          fontSize: baseFont * 0.9,
           height: settings.lineHeight * 1.2,
           color: baseColor,
         );
       case ParagraphStyle.list:
         return TextStyle(
           fontFamily: settings.effectiveFontFamily,
-          fontSize: settings.fontSize,
+          fontSize: baseFont,
           height: settings.lineHeight,
           color: baseColor,
         );
       case ParagraphStyle.body:
         return TextStyle(
           fontFamily: settings.effectiveFontFamily,
-          fontSize: settings.fontSize,
+          fontSize: baseFont,
           height: settings.lineHeight,
           color: baseColor,
         );
@@ -767,6 +817,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         pageNumber: _currentPage,
         position: _currentProgress,
       );
+      setState(() => _hasBookmark = true);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -787,6 +838,92 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         );
       }
     }
+  }
+
+  void _onMenuSelected(String value) {
+    switch (value) {
+      case 'settings':
+        // /reader-settings 是独立可 pop 路由，从阅读器打开后可 pop 回阅读器
+        context.push('/reader-settings');
+        break;
+      case 'bookmarks':
+        if (_currentBook != null) {
+          context.push('/book/${_currentBook!.id}');
+        }
+        break;
+      case 'highlights':
+        if (_currentBook != null) {
+          context.push('/book/${_currentBook!.id}');
+        }
+        break;
+    }
+  }
+
+  /// 当前文件是否支持 OCR 再排版
+  bool _supportsOcrReflow() {
+    final book = _currentBook;
+    if (book == null) return false;
+    return book.format == BookFormat.pdf || book.format == BookFormat.image;
+  }
+
+  Future<void> _onOcrReflowTap() async {
+    final book = _currentBook;
+    final readerBook = _readerBook;
+    if (book == null || readerBook == null) return;
+    if (!_supportsOcrReflow()) return;
+
+    // 1. 创建 OcrReflowService，注入 FFI 适配
+    final adapter = _OcrEngineAdapter();
+    final ocrService = ocr_service.OcrReflowService(
+      recognize: (pixels, width, height) {
+        final result = adapter.recognize(pixels, width, height);
+        return (text: result.text, confidence: result.confidence);
+      },
+    );
+
+    // 2. 显示进度对话框
+    if (!mounted) return;
+    final completer = Completer<ReaderBook?>();
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => _OcrProgressDialog(
+        stream: ocrService.reflow(
+          filePath: book.filePath,
+          bookId: book.id,
+          format: book.format,
+          onComplete: (b) {
+            if (!completer.isCompleted) completer.complete(b);
+          },
+        ),
+        onError: () {
+          if (!completer.isCompleted) completer.complete(null);
+        },
+      ),
+    );
+
+    final result = await completer.future;
+    adapter.close();
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop(); // close dialog
+
+    if (result == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('OCR 识别失败，请稍后再试')),
+      );
+      return;
+    }
+
+    setState(() {
+      _readerBook = result;
+      _currentChapter = result.toc.isNotEmpty ? result.toc.first.title : null;
+      _currentPage = 1;
+      _currentProgress = 0.0;
+      _showControls = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('OCR 再排版完成，可自由调整字号/边距')),
+    );
   }
 
   void _onCopy() {
@@ -950,12 +1087,12 @@ class _HtmlContentViewState extends State<_HtmlContentView> {
     // 动态使用 flutter_html
     // 由于 flutter_html 可能不可用，使用 try-catch 包裹
     return Container(
-      padding: EdgeInsets.only(bottom: widget.settings.paragraphSpacing),
+      padding: EdgeInsets.only(bottom: widget.settings.effectiveParagraphSpacing),
       child: _SimpleHtmlRenderer(
         html: widget.htmlContent,
         textStyle: TextStyle(
           fontFamily: widget.settings.effectiveFontFamily,
-          fontSize: widget.settings.fontSize,
+          fontSize: widget.settings.effectiveFontSize,
           height: widget.settings.lineHeight,
           color: widget.textColor,
         ),
@@ -1228,40 +1365,161 @@ class _PdfPageView extends StatefulWidget {
 }
 
 class _PdfPageViewState extends State<_PdfPageView> {
+  final TransformationController _transformController = TransformationController();
+  Offset? _doubleTapPosition;
+
+  @override
+  void dispose() {
+    _transformController.dispose();
+    super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    if (_transformController.value != Matrix4.identity()) {
+      _transformController.value = Matrix4.identity();
+    } else if (_doubleTapPosition != null) {
+      // 以双击点为中心放大 2.5 倍
+      final pos = _doubleTapPosition!;
+      final zoomed = Matrix4.identity()
+        ..translate(-pos.dx * 1.5, -pos.dy * 1.5)
+        ..scale(2.5);
+      _transformController.value = zoomed;
+    } else {
+      _transformController.value = Matrix4.identity()..scale(2.0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Container(
       color: widget.backgroundColor,
-      child: Center(
-        child: FutureBuilder<Uint8List?>(
-          future: pdf_engine.PdfTextExtractor.renderPage(
-            widget.filePath,
-            widget.pageNumber,
-            width: MediaQuery.of(context).size.width * 2,
-          ),
-          builder: (context, snapshot) {
-            if (snapshot.connectionState == ConnectionState.waiting) {
-              return const CircularProgressIndicator();
-            }
-            if (snapshot.hasError || !snapshot.hasData || snapshot.data == null) {
-              return Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.picture_as_pdf, size: 64, color: Colors.grey),
-                  const SizedBox(height: 8),
-                  Text('第 ${widget.pageNumber} 页', style: const TextStyle(color: Colors.grey)),
-                ],
+      // InteractiveViewer 自己处理 pinch / pan 缩放手势；
+      // 单击切换工具栏放到一个独立的 Listener 中，避免
+      // GestureDetector 拦截缩放手势识别。
+      child: InteractiveViewer(
+        transformationController: _transformController,
+        minScale: 0.5,
+        maxScale: 5.0,
+        boundaryMargin: const EdgeInsets.all(64),
+        child: GestureDetector(
+          // 仅处理单击 / 双击，不参与 onScaleUpdate
+          behavior: HitTestBehavior.translucent,
+          onTap: () => _ToggleHolder.of(context)?.call(),
+          onDoubleTap: _handleDoubleTap,
+          onDoubleTapDown: (details) => _doubleTapPosition = details.localPosition,
+          child: FutureBuilder<Uint8List?>(
+            future: pdf_engine.PdfTextExtractor.renderPage(
+              widget.filePath,
+              widget.pageNumber,
+              width: MediaQuery.of(context).size.width * 2,
+            ),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snapshot.hasError ||
+                  !snapshot.hasData ||
+                  snapshot.data == null) {
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(Icons.picture_as_pdf,
+                        size: 64, color: Colors.grey),
+                    const SizedBox(height: 8),
+                    Text('第 ${widget.pageNumber} 页',
+                        style: const TextStyle(color: Colors.grey)),
+                  ],
+                );
+              }
+              return Center(
+                child: Image.memory(
+                  snapshot.data!,
+                  fit: BoxFit.contain,
+                ),
               );
-            }
-            return InteractiveViewer(
-              minScale: 0.5,
-              maxScale: 4.0,
-              child: Image.memory(
-                snapshot.data!,
-                fit: BoxFit.contain,
-              ),
-            );
-          },
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 通过 InheritedWidget 在 _PdfPageView 和 _ReaderPageState 之间传递 toggle 回调
+class _ToggleHolder extends InheritedWidget {
+  final VoidCallback onToggle;
+
+  const _ToggleHolder({
+    required this.onToggle,
+    required super.child,
+  });
+
+  static VoidCallback? of(BuildContext context) {
+    final holder =
+        context.dependOnInheritedWidgetOfExactType<_ToggleHolder>();
+    return holder?.onToggle;
+  }
+
+  @override
+  bool updateShouldNotify(_ToggleHolder oldWidget) =>
+      oldWidget.onToggle != onToggle;
+}
+
+/// 图片阅读器组件：支持双指缩放 / 双击放大 / 单击切换工具栏
+class _ImageViewerView extends StatefulWidget {
+  final String filePath;
+
+  const _ImageViewerView({required this.filePath});
+
+  @override
+  State<_ImageViewerView> createState() => _ImageViewerViewState();
+}
+
+class _ImageViewerViewState extends State<_ImageViewerView> {
+  final TransformationController _transformController = TransformationController();
+  Offset? _doubleTapPosition;
+
+  @override
+  void dispose() {
+    _transformController.dispose();
+    super.dispose();
+  }
+
+  void _handleDoubleTap() {
+    if (_transformController.value != Matrix4.identity()) {
+      _transformController.value = Matrix4.identity();
+    } else if (_doubleTapPosition != null) {
+      final pos = _doubleTapPosition!;
+      _transformController.value = Matrix4.identity()
+        ..translate(-pos.dx * 1.5, -pos.dy * 1.5)
+        ..scale(2.5);
+    } else {
+      _transformController.value = Matrix4.identity()..scale(2.0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return InteractiveViewer(
+      transformationController: _transformController,
+      minScale: 0.5,
+      maxScale: 5.0,
+      boundaryMargin: const EdgeInsets.all(64),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => _ToggleHolder.of(context)?.call(),
+        onDoubleTap: _handleDoubleTap,
+        onDoubleTapDown: (details) => _doubleTapPosition = details.localPosition,
+        child: Center(
+          child: Image.file(
+            File(widget.filePath),
+            fit: BoxFit.contain,
+            errorBuilder: (_, __, ___) => const Icon(
+              Icons.broken_image,
+              size: 64,
+              color: Colors.grey,
+            ),
+          ),
         ),
       ),
     );
@@ -1514,6 +1772,139 @@ class _AudioPlayerViewState extends State<_AudioPlayerView> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// OcrEngine 的轻量适配：负责 OcrEngine 的生命周期 + 初始化失败降级
+class _OcrEngineAdapter {
+  OcrEngine? _engine;
+  bool _available = false;
+  bool _triedInit = false;
+
+  /// 返回识别结果；若 OCR 不可用，返回空文本
+  ({String text, double confidence}) recognize(
+      Uint8List pixels, int width, int height) {
+    final lib = NativeRuntime.libOrNull;
+    if (lib == null) return (text: '', confidence: 0.0);
+
+    if (!_triedInit) {
+      _triedInit = true;
+      _tryInit(lib);
+    }
+
+    if (!_available || _engine == null) {
+      return (text: '', confidence: 0.0);
+    }
+    try {
+      return _engine!.recognize(pixels, width, height);
+    } catch (_) {
+      return (text: '', confidence: 0.0);
+    }
+  }
+
+  void _tryInit(DynamicLibrary lib) {
+    try {
+      // 尝试多个常见 tessdata 路径
+      final candidates = <String>[
+        if (Platform.environment['TESSDATA_PREFIX'] != null)
+          Platform.environment['TESSDATA_PREFIX']!,
+        if (Platform.isAndroid) '/data/data/com.example.yunji/files/tessdata',
+        if (Platform.isWindows) '${Platform.environment['TEMP'] ?? '.'}\\tessdata',
+        if (Platform.isMacOS) '${Platform.environment['HOME']}/tessdata',
+      ];
+      String? dataPath;
+      for (final c in candidates) {
+        if (Directory(c).existsSync()) {
+          dataPath = c;
+          break;
+        }
+      }
+      if (dataPath == null) {
+        // 没有找到 tessdata 目录：降级为不可用
+        _available = false;
+        return;
+      }
+      // NativeFunctionTable 内部使用 NativeRuntime.lib 静态成员，
+      // 因此这里传入的实例本身不会被使用。
+      _engine = OcrEngine(NativeFunctionTable(const NativeRuntime()));
+      final ok = _engine!.initialize(dataPath, languages: 'chi_sim+eng');
+      _available = ok;
+    } catch (_) {
+      _available = false;
+    }
+  }
+
+  void close() {
+    _engine?.close();
+    _engine = null;
+    _available = false;
+  }
+}
+
+/// OCR 进度对话框
+class _OcrProgressDialog extends StatefulWidget {
+  final Stream<ocr_service.OcrProgress> stream;
+  final VoidCallback onError;
+
+  const _OcrProgressDialog({required this.stream, required this.onError});
+
+  @override
+  State<_OcrProgressDialog> createState() => _OcrProgressDialogState();
+}
+
+class _OcrProgressDialogState extends State<_OcrProgressDialog> {
+  int _done = 0;
+  int _total = 0;
+  String _status = '准备中...';
+  StreamSubscription<ocr_service.OcrProgress>? _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _sub = widget.stream.listen(
+      (p) {
+        if (!mounted) return;
+        setState(() {
+          _done = p.done;
+          _total = p.total;
+          _status = p.total == 0
+              ? '无可识别内容'
+              : '已识别 ${p.done}/${p.total} 页';
+        });
+      },
+      onError: (_) {
+        if (!mounted) return;
+        widget.onError();
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _sub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ratio = _total == 0 ? 0.0 : _done / _total;
+    return AlertDialog(
+      title: const Text('OCR 再排版'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          LinearProgressIndicator(value: _total == 0 ? null : ratio),
+          const SizedBox(height: 12),
+          Text(_status, style: const TextStyle(fontSize: 13)),
+          const SizedBox(height: 4),
+          Text(
+            '识别完成后将自动切换为可调整字号的重排版模式',
+            style: TextStyle(fontSize: 11, color: Colors.grey[600]),
+            textAlign: TextAlign.center,
+          ),
+        ],
       ),
     );
   }

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../l10n/app_localizations.dart';
 import '../theme/app_theme.dart';
 
 class ThemeSwitcher extends ConsumerWidget {
@@ -10,6 +11,7 @@ class ThemeSwitcher extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final currentMode = ref.watch(appThemeModeProvider);
     final theme = Theme.of(context);
+    final l10n = context.l10n;
 
     return Card(
       child: Padding(
@@ -18,7 +20,7 @@ class ThemeSwitcher extends ConsumerWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Reader Theme',
+              l10n.readerTheme,
               style: theme.textTheme.titleSmall?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -29,7 +31,7 @@ class ThemeSwitcher extends ConsumerWidget {
               children: AppThemeMode.values.map((mode) {
                 final isSelected = currentMode == mode;
                 return GestureDetector(
-                  onTap: () => ref.read(appThemeModeProvider.notifier).state = mode,
+                  onTap: () => ref.read(appThemeModeProvider.notifier).set(mode),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
                     width: 72,
@@ -51,7 +53,7 @@ class ThemeSwitcher extends ConsumerWidget {
                         _ThemePreview(mode: mode),
                         const SizedBox(height: 6),
                         Text(
-                          _modeLabel(mode),
+                          _modeLabel(context, mode),
                           style: theme.textTheme.labelSmall?.copyWith(
                             fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
                             color: isSelected
@@ -71,14 +73,15 @@ class ThemeSwitcher extends ConsumerWidget {
     );
   }
 
-  String _modeLabel(AppThemeMode mode) {
+  String _modeLabel(BuildContext context, AppThemeMode mode) {
+    final l10n = context.l10n;
     switch (mode) {
       case AppThemeMode.light:
-        return 'Light';
+        return l10n.settingsThemeLight;
       case AppThemeMode.dark:
-        return 'Dark';
+        return l10n.settingsThemeDark;
       case AppThemeMode.sepia:
-        return 'Sepia';
+        return l10n.settingsThemeSepia;
     }
   }
 }

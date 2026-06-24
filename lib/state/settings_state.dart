@@ -18,20 +18,26 @@ class LayoutModeNotifier extends StateNotifier<bool> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    state = prefs.getBool(_key) ?? false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state = prefs.getBool(_key) ?? false;
+    } catch (_) {}
   }
 
   Future<void> toggle() async {
     state = !state;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_key, state);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key, state);
+    } catch (_) {}
   }
 
   Future<void> set(bool value) async {
     state = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_key, value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key, value);
+    } catch (_) {}
   }
 }
 
@@ -53,15 +59,19 @@ class DensityNotifier extends StateNotifier<BookshelfDensity> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final index = prefs.getInt(_key) ?? 1; // 默认 comfortable
-    state = BookshelfDensity.values[index.clamp(0, BookshelfDensity.values.length - 1)];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getInt(_key) ?? 1; // 默认 comfortable
+      state = BookshelfDensity.values[index.clamp(0, BookshelfDensity.values.length - 1)];
+    } catch (_) {}
   }
 
   Future<void> set(BookshelfDensity value) async {
     state = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key, value.index);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_key, value.index);
+    } catch (_) {}
   }
 }
 
@@ -83,15 +93,19 @@ class GroupModeNotifier extends StateNotifier<BookshelfGroupMode> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    final index = prefs.getInt(_key) ?? 0;
-    state = BookshelfGroupMode.values[index.clamp(0, BookshelfGroupMode.values.length - 1)];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getInt(_key) ?? 0;
+      state = BookshelfGroupMode.values[index.clamp(0, BookshelfGroupMode.values.length - 1)];
+    } catch (_) {}
   }
 
   Future<void> set(BookshelfGroupMode value) async {
     state = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key, value.index);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_key, value.index);
+    } catch (_) {}
   }
 }
 
@@ -112,20 +126,26 @@ class SortOrderNotifier extends StateNotifier<bool> {
   }
 
   Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    state = prefs.getBool(_key) ?? false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      state = prefs.getBool(_key) ?? false;
+    } catch (_) {}
   }
 
   Future<void> toggle() async {
     state = !state;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_key, state);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key, state);
+    } catch (_) {}
   }
 
   Future<void> set(bool value) async {
     state = value;
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_key, value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_key, value);
+    } catch (_) {}
   }
 }
 

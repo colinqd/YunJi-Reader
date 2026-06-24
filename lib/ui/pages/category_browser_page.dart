@@ -43,6 +43,10 @@ class CategoryBrowserPage extends ConsumerWidget {
     final rightDirId = browsingSubId ?? directoryId;
     final rightDirAsync = ref.watch(directoryByIdProvider(rightDirId));
     final booksAsync = ref.watch(directoryBooksProvider(rightDirId));
+    // 显式 watch 设置 provider，确保设置变化时重建
+    ref.watch(pageLayoutModeProvider);
+    ref.watch(bookshelfDensityProvider);
+    ref.watch(bookshelfSortOrderProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -385,6 +389,10 @@ class CategoryBrowserPage extends ConsumerWidget {
     AsyncValue<Directory?> rightDirAsync,
     AsyncValue<List<BookUiModel>> booksAsync,
   ) {
+    final isGrid = ref.watch(pageLayoutModeProvider);
+    final density = ref.watch(bookshelfDensityProvider);
+    final sortDesc = ref.watch(bookshelfSortOrderProvider);
+
     return CustomScrollView(
       slivers: [
         SliverToBoxAdapter(
@@ -416,26 +424,81 @@ class CategoryBrowserPage extends ConsumerWidget {
                 ),
               );
             }
-            return SliverPadding(
-              padding: const EdgeInsets.all(12),
-              sliver: SliverGrid(
-                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: 3,
-                  childAspectRatio: 0.6,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 10,
+            final sorted = List<BookUiModel>.from(books)
+              ..sort((a, b) => sortDesc
+                  ? b.title.compareTo(a.title)
+                  : a.title.compareTo(b.title));
+            if (isGrid) {
+              final width = MediaQuery.of(context).size.width;
+              final columns = _narrowColumns(width, density);
+              final aspect = _narrowAspect(density, columns);
+              return SliverPadding(
+                padding: const EdgeInsets.all(12),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    childAspectRatio: aspect,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => _buildBookCard(context, ref, sorted[index]),
+                    childCount: sorted.length,
+                  ),
                 ),
-                delegate: SliverChildBuilderDelegate(
-                  (context, index) => _buildBookCard(context, ref, books[index]),
-                  childCount: books.length,
+              );
+            } else {
+              return SliverPadding(
+                padding: const EdgeInsets.all(12),
+                sliver: SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, index) => _buildBookCard(context, ref, sorted[index]),
+                    childCount: sorted.length,
+                  ),
                 ),
-              ),
-            );
+              );
+            }
           },
         ),
         const SliverToBoxAdapter(child: SizedBox(height: 80)),
       ],
     );
+  }
+
+  /// 窄屏网格列数计算（全宽）
+  int _narrowColumns(double width, BookshelfDensity density) {
+    switch (density) {
+      case BookshelfDensity.compact:
+        if (width < 360) return 4;
+        if (width < 600) return 6;
+        return 8;
+      case BookshelfDensity.comfortable:
+        if (width < 360) return 3;
+        if (width < 600) return 4;
+        return 6;
+      case BookshelfDensity.coverOnly:
+        if (width < 360) return 3;
+        if (width < 600) return 4;
+        return 5;
+      case BookshelfDensity.adaptive:
+        if (width < 360) return 3;
+        if (width < 600) return 5;
+        return 6;
+    }
+  }
+
+  /// 窄屏网格子项宽高比
+  double _narrowAspect(BookshelfDensity density, int columns) {
+    switch (density) {
+      case BookshelfDensity.compact:
+        return columns >= 6 ? 0.5 : 0.62;
+      case BookshelfDensity.comfortable:
+        return columns >= 5 ? 0.55 : 0.65;
+      case BookshelfDensity.coverOnly:
+        return columns >= 4 ? 0.58 : 0.68;
+      case BookshelfDensity.adaptive:
+        return columns >= 5 ? 0.55 : 0.65;
+    }
   }
 
   Widget _buildNarrowSubdirsSection(
@@ -524,15 +587,24 @@ class CategoryBrowserPage extends ConsumerWidget {
             tooltip: '导入到该分类',
             onPressed: () => _showImportDialog(context, currentDir),
           ),
+          IconButton(
+            icon: Icon(
+              ref.watch(pageLayoutModeProvider) ? Icons.view_list : Icons.grid_view,
+              size: 20,
+            ),
+            tooltip: ref.watch(pageLayoutModeProvider) ? '切换为列表' : '切换为封面',
+            onPressed: () => ref.read(pageLayoutModeProvider.notifier).toggle(),
+          ),
         ],
       ),
     );
   }
 
   Widget _buildBookCard(BuildContext context, WidgetRef ref, BookUiModel book) {
+    final isGrid = ref.watch(pageLayoutModeProvider);
     return BookCard(
       book: book,
-      isGridView: true,
+      isGridView: isGrid,
       isSelected: false,
       onTap: () {
         context.push('/reader/${book.id}');
@@ -776,55 +848,152 @@ class _CategoryBookGrid extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isGrid = ref.watch(pageLayoutModeProvider);
     final density = ref.watch(bookshelfDensityProvider);
+    final groupMode = ref.watch(bookshelfGroupProvider);
     final sortDesc = ref.watch(bookshelfSortOrderProvider);
     final selectedBooks = ref.watch(selectedBooksProvider);
     final isSelecting = selectedBooks.isNotEmpty;
-
-    final sorted = List<BookUiModel>.from(books)
-      ..sort((a, b) => sortDesc
-          ? b.title.compareTo(a.title)
-          : a.title.compareTo(b.title));
 
     final width = MediaQuery.of(context).size.width;
     final columns = _calcColumns(width, density, isSelecting);
     final aspect = _calcAspect(density, columns);
 
+    if (groupMode == BookshelfGroupMode.none) {
+      final sorted = List<BookUiModel>.from(books)
+        ..sort((a, b) => sortDesc
+            ? b.title.compareTo(a.title)
+            : a.title.compareTo(b.title));
+      return _buildGridStack(
+        context, ref, sorted, columns, aspect, isGrid, density,
+        selectedBooks, isSelecting,
+      );
+    }
+
+    // 分组模式：按 groupMode 拆分为多个分组分别渲染
+    final groups = _groupBooks(books, groupMode, sortDesc);
+    final entries = groups.entries.toList();
+    return ListView.builder(
+      padding: const EdgeInsets.only(bottom: 80),
+      itemCount: entries.length,
+      itemBuilder: (context, groupIndex) {
+        final entry = entries[groupIndex];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Row(
+                children: [
+                  Text(
+                    entry.key,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${entry.value.length}',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .onSurface
+                              .withOpacity(0.4),
+                        ),
+                  ),
+                ],
+              ),
+            ),
+            _buildGridStack(
+              context, ref, entry.value, columns, aspect, isGrid, density,
+              selectedBooks, isSelecting, shrinkWrap: true,
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildGridStack(
+    BuildContext context,
+    WidgetRef ref,
+    List<BookUiModel> list,
+    int columns,
+    double aspect,
+    bool isGrid,
+    BookshelfDensity density,
+    Set<String> selectedBooks,
+    bool isSelecting, {
+    bool shrinkWrap = false,
+  }) {
     return Stack(
       children: [
-        GridView.builder(
-          padding: EdgeInsets.fromLTRB(16, 16, 16, isSelecting ? 80 : 80),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            childAspectRatio: aspect,
-            crossAxisSpacing: 12,
-            mainAxisSpacing: 12,
-          ),
-          itemCount: sorted.length,
-          itemBuilder: (context, index) {
-            final book = sorted[index];
-            return BookCard(
-              book: book,
-              isGridView: isGrid,
-              isSelected: selectedBooks.contains(book.id),
-              coverOnly: density == BookshelfDensity.coverOnly,
-              onTap: () {
-                if (isSelecting) {
-                  ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
-                } else {
-                  context.push('/reader/${book.id}');
-                }
-              },
-              onLongPress: () {
-                // 长按：进入选择模式并选中该书
-                if (!isSelecting) {
-                  ref.read(selectedBooksProvider.notifier).clearSelection();
-                }
-                ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
-              },
-            );
-          },
-        ),
-        // 选择模式底部操作栏
+        isGrid
+            ? GridView.builder(
+                shrinkWrap: shrinkWrap,
+                physics: shrinkWrap
+                    ? const NeverScrollableScrollPhysics()
+                    : const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(16, 0, 16, isSelecting ? 80 : 16),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  childAspectRatio: aspect,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                ),
+                itemCount: list.length,
+                itemBuilder: (context, index) {
+                  final book = list[index];
+                  return BookCard(
+                    book: book,
+                    isGridView: isGrid,
+                    isSelected: selectedBooks.contains(book.id),
+                    coverOnly: density == BookshelfDensity.coverOnly,
+                    onTap: () {
+                      if (isSelecting) {
+                        ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+                      } else {
+                        context.push('/reader/${book.id}');
+                      }
+                    },
+                    onLongPress: () {
+                      if (!isSelecting) {
+                        ref.read(selectedBooksProvider.notifier).clearSelection();
+                      }
+                      ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+                    },
+                  );
+                },
+              )
+            : ListView.builder(
+                shrinkWrap: shrinkWrap,
+                physics: shrinkWrap
+                    ? const NeverScrollableScrollPhysics()
+                    : const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(16, 0, 16, isSelecting ? 80 : 16),
+                itemCount: list.length,
+                itemBuilder: (context, index) {
+                  final book = list[index];
+                  return BookCard(
+                    book: book,
+                    isGridView: false,
+                    isSelected: selectedBooks.contains(book.id),
+                    coverOnly: density == BookshelfDensity.coverOnly,
+                    onTap: () {
+                      if (isSelecting) {
+                        ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+                      } else {
+                        context.push('/reader/${book.id}');
+                      }
+                    },
+                    onLongPress: () {
+                      if (!isSelecting) {
+                        ref.read(selectedBooksProvider.notifier).clearSelection();
+                      }
+                      ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+                    },
+                  );
+                },
+              ),
         if (isSelecting)
           Positioned(
             left: 0, right: 0, bottom: 0,
@@ -832,10 +1001,10 @@ class _CategoryBookGrid extends ConsumerWidget {
               selectedCount: selectedBooks.length,
               onDelete: () => _confirmDeleteSelected(context, ref, selectedBooks),
               onSelectAll: () {
-                if (selectedBooks.length == sorted.length) {
+                if (selectedBooks.length == list.length) {
                   ref.read(selectedBooksProvider.notifier).clearSelection();
                 } else {
-                  for (final b in sorted) {
+                  for (final b in list) {
                     if (!selectedBooks.contains(b.id)) {
                       ref.read(selectedBooksProvider.notifier).toggleSelection(b.id);
                     }
@@ -847,6 +1016,56 @@ class _CategoryBookGrid extends ConsumerWidget {
           ),
       ],
     );
+  }
+
+  /// 按分组模式分组并按 sortDesc 排好序
+  Map<String, List<BookUiModel>> _groupBooks(
+    List<BookUiModel> source,
+    BookshelfGroupMode mode,
+    bool sortDesc,
+  ) {
+    int cmp(BookUiModel a, BookUiModel b) =>
+        sortDesc ? -a.title.compareTo(b.title) : a.title.compareTo(b.title);
+
+    switch (mode) {
+      case BookshelfGroupMode.byFormat:
+        final grouped = <String, List<BookUiModel>>{};
+        for (final book in source) {
+          grouped.putIfAbsent(book.formatDisplayName, () => []).add(book);
+        }
+        for (final list in grouped.values) {
+          list.sort(cmp);
+        }
+        final keys = grouped.keys.toList()..sort();
+        return {for (final k in keys) k: grouped[k]!};
+
+      case BookshelfGroupMode.byImportTime:
+        final now = DateTime.now();
+        final today = <BookUiModel>[];
+        final thisWeek = <BookUiModel>[];
+        final earlier = <BookUiModel>[];
+        for (final book in source) {
+          final diff = now.difference(book.addedAt);
+          if (diff.inDays < 1) {
+            today.add(book);
+          } else if (diff.inDays < 7) {
+            thisWeek.add(book);
+          } else {
+            earlier.add(book);
+          }
+        }
+        for (final list in [today, thisWeek, earlier]) {
+          list.sort(cmp);
+        }
+        return {
+          if (today.isNotEmpty) '今天': today,
+          if (thisWeek.isNotEmpty) '本周': thisWeek,
+          if (earlier.isNotEmpty) '更早': earlier,
+        };
+
+      case BookshelfGroupMode.none:
+        return {'全部': source};
+    }
   }
 
   void _confirmDeleteSelected(
@@ -895,42 +1114,42 @@ class _CategoryBookGrid extends ConsumerWidget {
     if (isSelecting) {
       // 选择模式下右侧栏变窄
       final effectiveWidth = width - 281; // 280 left + 1 divider
-      if (effectiveWidth < 360) return 2;
-      if (effectiveWidth < 600) return 3;
-      if (effectiveWidth < 900) return 4;
-      return 5;
+      if (effectiveWidth < 360) return 3;
+      if (effectiveWidth < 600) return 4;
+      if (effectiveWidth < 900) return 5;
+      return 6;
     }
     final effectiveWidth = width - 281;
     switch (density) {
       case BookshelfDensity.compact:
+        if (effectiveWidth < 400) return 4;
+        if (effectiveWidth < 700) return 6;
+        return 8;
+      case BookshelfDensity.comfortable:
         if (effectiveWidth < 400) return 3;
         if (effectiveWidth < 700) return 5;
         return 7;
-      case BookshelfDensity.comfortable:
-        if (effectiveWidth < 400) return 2;
+      case BookshelfDensity.coverOnly:
+        if (effectiveWidth < 400) return 3;
         if (effectiveWidth < 700) return 4;
         return 6;
-      case BookshelfDensity.coverOnly:
-        if (effectiveWidth < 400) return 2;
-        if (effectiveWidth < 700) return 3;
-        return 5;
       case BookshelfDensity.adaptive:
-        if (effectiveWidth < 400) return 2;
-        if (effectiveWidth < 700) return 4;
-        return 5;
+        if (effectiveWidth < 400) return 3;
+        if (effectiveWidth < 700) return 5;
+        return 6;
     }
   }
 
   double _calcAspect(BookshelfDensity density, int columns) {
     switch (density) {
       case BookshelfDensity.compact:
-        return columns >= 6 ? 0.55 : 0.7;
+        return columns >= 6 ? 0.5 : 0.62;
       case BookshelfDensity.comfortable:
-        return columns >= 5 ? 0.6 : 0.7;
+        return columns >= 5 ? 0.55 : 0.65;
       case BookshelfDensity.coverOnly:
-        return columns >= 4 ? 0.6 : 0.7;
+        return columns >= 4 ? 0.58 : 0.68;
       case BookshelfDensity.adaptive:
-        return columns >= 5 ? 0.6 : 0.7;
+        return columns >= 5 ? 0.55 : 0.65;
     }
   }
 }

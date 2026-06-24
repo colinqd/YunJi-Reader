@@ -30,6 +30,10 @@ class BookshelfPage extends ConsumerWidget {
     final isSelecting = selectedBooks.isNotEmpty;
     final isGrid = ref.watch(pageLayoutModeProvider);
     final selectedCategory = ref.watch(selectedCategoryProvider);
+    // 显式 watch 设置 provider，确保设置变化时重建
+    ref.watch(bookshelfDensityProvider);
+    ref.watch(bookshelfGroupProvider);
+    ref.watch(bookshelfSortOrderProvider);
 
     return Scaffold(
       appBar: isSelecting
@@ -766,6 +770,10 @@ class _UnifiedContentPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final isBrowsingSub = rightDirId != currentDir.id;
+    final isGrid = ref.watch(pageLayoutModeProvider);
+    final density = ref.watch(bookshelfDensityProvider);
+    final sortDesc = ref.watch(bookshelfSortOrderProvider);
+    ref.watch(bookshelfGroupProvider);
     final dirName = isBrowsingSub
         ? (rightDirAsync.valueOrNull?.name ?? currentDir.name)
         : currentDir.name;
@@ -776,8 +784,8 @@ class _UnifiedContentPanel extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildHeader(context, ref, theme, isBrowsingSub, dirName, childCount, bookCount),
-        Expanded(child: _buildContent(context, ref, theme)),
+        _buildHeader(context, ref, theme, isBrowsingSub, dirName, childCount, bookCount, isGrid),
+        Expanded(child: _buildContent(context, ref, theme, isGrid, density, sortDesc)),
       ],
     );
   }
@@ -785,6 +793,7 @@ class _UnifiedContentPanel extends ConsumerWidget {
   Widget _buildHeader(
     BuildContext context, WidgetRef ref, ThemeData theme,
     bool isBrowsingSub, String dirName, int childCount, int bookCount,
+    bool isGrid,
   ) {
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
@@ -859,9 +868,18 @@ class _UnifiedContentPanel extends ConsumerWidget {
     );
   }
 
-  Widget _buildContent(BuildContext context, WidgetRef ref, ThemeData theme) {
+  Widget _buildContent(
+    BuildContext context, WidgetRef ref, ThemeData theme,
+    bool isGrid, BookshelfDensity density, bool sortDesc,
+  ) {
     final children = childrenAsync.valueOrNull ?? const <Directory>[];
-    final books = booksAsync.valueOrNull ?? const <BookUiModel>[];
+    final booksRaw = booksAsync.valueOrNull ?? const <BookUiModel>[];
+    final sortedBooks = sortDesc
+        ? (List<BookUiModel>.from(booksRaw)
+          ..sort((a, b) => b.title.compareTo(a.title)))
+        : (List<BookUiModel>.from(booksRaw)
+          ..sort((a, b) => a.title.compareTo(b.title)));
+    final books = sortedBooks;
 
     final isLoading = childrenAsync.isLoading || booksAsync.isLoading;
     final hasError = childrenAsync.hasError || booksAsync.hasError;
@@ -917,48 +935,92 @@ class _UnifiedContentPanel extends ConsumerWidget {
 
     // 自适应列数
     final screenWidth = MediaQuery.of(context).size.width;
-    final crossAxisCount = _calcColumns(screenWidth);
+    final crossAxisCount = _calcColumns(screenWidth, density);
+    final crossAspect = _calcAspectForCategory(density, crossAxisCount);
 
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: crossAxisCount,
-        childAspectRatio: 0.66,
-        crossAxisSpacing: 8,
-        mainAxisSpacing: 8,
-      ),
-      itemCount: children.length + books.length,
-      itemBuilder: (context, index) {
-        if (index < children.length) {
-          // 子目录
-          return _DirectoryCard(
-            directory: children[index],
-            isBrowsing: ref.watch(browsingSubDirectoryProvider) == children[index].id,
-            onTap: () {
-              ref.read(browsingSubDirectoryProvider.notifier).state = children[index].id;
-            },
-            onLongPress: () => _showSubDirActions(context, ref, children[index]),
-          );
-        } else {
-          // 书籍
-          final book = books[index - children.length];
-          return _BookTile(
-            book: book,
-            onTap: () => context.push('/reader/${book.id}'),
-            onLongPress: () {
-              ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
-            },
-          );
-        }
-      },
-    );
+    Widget childTile(int index) {
+      if (index < children.length) {
+        // 子目录
+        return _DirectoryCard(
+          directory: children[index],
+          isBrowsing: ref.watch(browsingSubDirectoryProvider) == children[index].id,
+          onTap: () {
+            ref.read(browsingSubDirectoryProvider.notifier).state = children[index].id;
+          },
+          onLongPress: () => _showSubDirActions(context, ref, children[index]),
+        );
+      } else {
+        // 书籍
+        final book = books[index - children.length];
+        return _BookTile(
+          book: book,
+          isGrid: isGrid,
+          density: density,
+          onTap: () => context.push('/reader/${book.id}'),
+          onLongPress: () {
+            ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+          },
+        );
+      }
+    }
+
+    if (isGrid) {
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: crossAxisCount,
+          childAspectRatio: crossAspect,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+        ),
+        itemCount: children.length + books.length,
+        itemBuilder: (context, index) => childTile(index),
+      );
+    } else {
+      return ListView.builder(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 80),
+        itemCount: children.length + books.length,
+        itemBuilder: (context, index) => childTile(index),
+      );
+    }
   }
 
-  int _calcColumns(double width) {
-    if (width < 380) return 2;
-    if (width < 600) return 3;
-    if (width < 900) return 4;
-    return 6;
+  int _calcColumns(double width, BookshelfDensity density) {
+    switch (density) {
+      case BookshelfDensity.compact:
+        if (width < 380) return 3;
+        if (width < 600) return 4;
+        if (width < 900) return 5;
+        return 7;
+      case BookshelfDensity.comfortable:
+        if (width < 380) return 2;
+        if (width < 600) return 3;
+        if (width < 900) return 4;
+        return 6;
+      case BookshelfDensity.coverOnly:
+        if (width < 380) return 2;
+        if (width < 600) return 3;
+        if (width < 900) return 4;
+        return 5;
+      case BookshelfDensity.adaptive:
+        if (width < 380) return 2;
+        if (width < 600) return 3;
+        if (width < 900) return 4;
+        return 6;
+    }
+  }
+
+  double _calcAspectForCategory(BookshelfDensity density, int columns) {
+    switch (density) {
+      case BookshelfDensity.compact:
+        return columns >= 5 ? 0.5 : 0.62;
+      case BookshelfDensity.comfortable:
+        return columns >= 4 ? 0.55 : 0.65;
+      case BookshelfDensity.coverOnly:
+        return columns >= 4 ? 0.58 : 0.68;
+      case BookshelfDensity.adaptive:
+        return columns >= 4 ? 0.55 : 0.65;
+    }
   }
 
   // ============================================================
@@ -1230,19 +1292,117 @@ class _BookTile extends ConsumerWidget {
   final BookUiModel book;
   final VoidCallback onTap;
   final VoidCallback onLongPress;
+  final bool isGrid;
+  final BookshelfDensity density;
 
   const _BookTile({
     required this.book,
     required this.onTap,
     required this.onLongPress,
+    this.isGrid = true,
+    this.density = BookshelfDensity.comfortable,
   });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    if (!isGrid) {
+      return _buildListTile(context, ref);
+    }
+    return _buildGridTile(context, ref);
+  }
+
+  Widget _buildListTile(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final selectedBooks = ref.watch(selectedBooksProvider);
     final isSelected = selectedBooks.contains(book.id);
     final isSelecting = selectedBooks.isNotEmpty;
+
+    return GestureDetector(
+      onTap: () {
+        if (isSelecting) {
+          ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+        } else {
+          onTap();
+        }
+      },
+      onLongPress: onLongPress,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? theme.colorScheme.secondary.withOpacity(0.18)
+              : theme.colorScheme.surface,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected
+                ? theme.colorScheme.secondary
+                : theme.colorScheme.outline.withOpacity(0.15),
+            width: isSelected ? 1.5 : 0.5,
+          ),
+        ),
+        child: Row(
+          children: [
+            // 封面
+            SizedBox(
+              width: 50,
+              height: 70,
+              child: BookCover(book: book, isGridView: true),
+            ),
+            const SizedBox(width: 12),
+            // 文字信息
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    book.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    book.author,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withOpacity(0.6),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${(book.readingProgress * 100).toInt()}%',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (isSelected)
+              Icon(Icons.check_circle, color: theme.colorScheme.secondary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGridTile(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final selectedBooks = ref.watch(selectedBooksProvider);
+    final isSelected = selectedBooks.contains(book.id);
+    final isSelecting = selectedBooks.isNotEmpty;
+
+    // 根据密度决定是否显示标题/作者
+    final showTitle = density != BookshelfDensity.coverOnly;
+    final showAuthor = density == BookshelfDensity.comfortable || density == BookshelfDensity.adaptive;
+    final showProgress = density == BookshelfDensity.comfortable;
+    final showCorner = density != BookshelfDensity.coverOnly;
 
     return GestureDetector(
       onTap: () {
@@ -1275,25 +1435,28 @@ class _BookTile extends ConsumerWidget {
                 fit: StackFit.expand,
                 children: [
                   ClipRRect(
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(7)),
+                    borderRadius: BorderRadius.vertical(
+                      top: const Radius.circular(7),
+                      bottom: Radius.circular(showTitle ? 0 : 7),
+                    ),
                     child: BookCover(book: book, isGridView: true),
                   ),
-                  // 书籍角标
-                  Positioned(
-                    right: 4, top: 4,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: theme.colorScheme.surface.withOpacity(0.85),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Icon(
-                        Icons.menu_book,
-                        size: 12,
-                        color: theme.colorScheme.secondary,
+                  if (showCorner)
+                    Positioned(
+                      right: 4, top: 4,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.surface.withOpacity(0.85),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Icon(
+                          Icons.menu_book,
+                          size: 12,
+                          color: theme.colorScheme.secondary,
+                        ),
                       ),
                     ),
-                  ),
                   if (isSelected)
                     Positioned(
                       right: 4, bottom: 4,
@@ -1306,21 +1469,52 @@ class _BookTile extends ConsumerWidget {
                         child: const Icon(Icons.check, size: 14, color: Colors.white),
                       ),
                     ),
+                  if (showProgress && book.readingProgress > 0)
+                    Positioned(
+                      left: 0, right: 0, bottom: 0,
+                      child: Container(
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.outline.withOpacity(0.2),
+                        ),
+                        child: FractionallySizedBox(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: book.readingProgress.clamp(0.0, 1.0),
+                          child: Container(color: theme.colorScheme.primary),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
-            // 标题
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
-              child: Text(
-                book.title,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w500,
+            if (showTitle)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(6, 4, 6, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      book.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    if (showAuthor)
+                      Text(
+                        book.author,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurface.withOpacity(0.5),
+                          fontSize: 10,
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -1498,8 +1692,8 @@ class _NarrowLayout extends ConsumerWidget {
                   padding: const EdgeInsets.fromLTRB(8, 4, 8, 80),
                   sliver: SliverGrid(
                     gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 3,
-                      childAspectRatio: 0.62,
+                      crossAxisCount: 4,
+                      childAspectRatio: 0.58,
                       crossAxisSpacing: 8,
                       mainAxisSpacing: 8,
                     ),
@@ -1754,34 +1948,34 @@ class _BooksGridView extends ConsumerWidget {
   int _calcColumns(double width, BookshelfDensity density) {
     switch (density) {
       case BookshelfDensity.compact:
+        if (width < 400) return 4;
+        if (width < 700) return 6;
+        return 8;
+      case BookshelfDensity.comfortable:
         if (width < 400) return 3;
         if (width < 700) return 5;
         return 7;
-      case BookshelfDensity.comfortable:
-        if (width < 400) return 2;
+      case BookshelfDensity.coverOnly:
+        if (width < 400) return 3;
         if (width < 700) return 4;
         return 6;
-      case BookshelfDensity.coverOnly:
-        if (width < 400) return 2;
-        if (width < 700) return 3;
-        return 5;
       case BookshelfDensity.adaptive:
-        if (width < 400) return 2;
-        if (width < 700) return 4;
-        return 5;
+        if (width < 400) return 3;
+        if (width < 700) return 5;
+        return 6;
     }
   }
 
   double _calcAspect(BookshelfDensity density, int columns) {
     switch (density) {
       case BookshelfDensity.compact:
-        return columns >= 6 ? 0.55 : 0.7;
+        return columns >= 6 ? 0.5 : 0.62;
       case BookshelfDensity.comfortable:
-        return columns >= 5 ? 0.6 : 0.7;
+        return columns >= 5 ? 0.55 : 0.65;
       case BookshelfDensity.coverOnly:
-        return columns >= 4 ? 0.6 : 0.7;
+        return columns >= 4 ? 0.58 : 0.68;
       case BookshelfDensity.adaptive:
-        return columns >= 5 ? 0.6 : 0.7;
+        return columns >= 5 ? 0.55 : 0.65;
     }
   }
 }

@@ -36,6 +36,7 @@ dependencies:
   # 电子书解析
   epubx: ^4.0.0
   archive: ^3.4.0
+  xml: ^6.5.0
 
   # 图片处理（epubx 4.x 需要 image ^3.x，固定到 3.x）
   image: ^3.3.0

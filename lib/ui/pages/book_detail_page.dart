@@ -195,7 +195,7 @@ class BookDetailPage extends ConsumerWidget {
             height: 48,
             child: FilledButton.icon(
               onPressed: () {
-                context.go('/reader/${book.id}');
+                context.push('/reader/${book.id}');
               },
               icon: const Icon(Icons.play_arrow),
               label: Text(book.readingProgress > 0 ? '继续阅读' : '开始阅读'),
@@ -325,7 +325,7 @@ class BookDetailPage extends ConsumerWidget {
                             },
                           ),
                           onTap: () {
-                            context.go('/reader/${book.id}');
+                            context.push('/reader/${book.id}');
                           },
                         )).toList(),
                   ),

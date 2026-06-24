@@ -21,7 +21,6 @@ class _PdfReaderPageState extends ConsumerState<PdfReaderPage> {
   bool _showThumbnails = false;
   int _currentPage = 1;
   final int _totalPages = 50;
-  double _scale = 1.0;
 
   String? _selectedText;
   Offset? _selectionPosition;
@@ -81,29 +80,35 @@ class _PdfReaderPageState extends ConsumerState<PdfReaderPage> {
   }
 
   Widget _buildPdfViewer(BuildContext context) {
-    return GestureDetector(
-      onTap: () => setState(() => _showThumbnails = !_showThumbnails),
-      onLongPressStart: (details) {
-        setState(() {
-          _selectedText = 'PDF text selection sample';
-          _selectionPosition = details.localPosition;
-        });
-      },
-      onLongPressEnd: (_) {},
-      onScaleUpdate: (details) {
-        setState(() {
-          _scale = (_scale * details.scale).clamp(0.5, 3.0);
-        });
-      },
-      child: InteractiveViewer(
-        transformationController: _transformController,
-        minScale: 0.5,
-        maxScale: 3.0,
+    // 重要：InteractiveViewer 已经处理 pinch / scale / pan 手势，
+    // 外层不能再用 GestureDetector 包裹，否则 onScaleUpdate 会和
+    // InteractiveViewer 抢手势，导致放大/缩小拖动失效。
+    // 这里把 onTap / onLongPress 放到 InteractiveViewer 内部 widget
+    // 的外层（与子 PageView 平级，但缩放手势交给 InteractiveViewer）。
+    return InteractiveViewer(
+      transformationController: _transformController,
+      minScale: 0.5,
+      maxScale: 4.0,
+      boundaryMargin: const EdgeInsets.all(80),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _showThumbnails = !_showThumbnails),
+        onLongPressStart: (details) {
+          setState(() {
+            _selectedText = 'PDF text selection sample';
+            _selectionPosition = details.localPosition;
+          });
+        },
+        onLongPressEnd: (_) {},
         child: PageView.builder(
           controller: _pageController,
           onPageChanged: (page) {
             setState(() => _currentPage = page + 1);
             _scrollThumbnailToCurrent();
+            // 翻页时重置缩放，避免单页放大后切页出现位置错乱
+            if (_transformController.value != Matrix4.identity()) {
+              _transformController.value = Matrix4.identity();
+            }
           },
           itemCount: _totalPages,
           itemBuilder: (context, index) => _buildPdfPage(context, index + 1),

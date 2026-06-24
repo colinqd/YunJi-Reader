@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/app_localizations.dart';
+
 class TocItem {
   final String id;
   final String title;
@@ -31,6 +33,7 @@ class TocDrawer extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = context.l10n;
 
     return Drawer(
       child: SafeArea(
@@ -40,7 +43,7 @@ class TocDrawer extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 8),
               child: Text(
-                'Table of Contents',
+                l10n.readerTocHeader,
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.bold,
                 ),

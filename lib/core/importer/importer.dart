@@ -1572,6 +1572,7 @@ final class BookImporter {
       case 'cbt':
         return tables.BookFormat.comic;
       case 'docx':
+      case 'doc':
         return tables.BookFormat.docx;
       case 'md':
       case 'markdown':

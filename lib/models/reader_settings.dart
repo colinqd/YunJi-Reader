@@ -18,6 +18,7 @@ class ReaderSettings {
   final ReaderTheme readerTheme;
   final ReaderThemeMode themeMode;
   final double brightness;
+  final double zoomLevel;
   final bool showProgressBar;
   final bool showBatteryTime;
   final bool enableTts;
@@ -39,6 +40,7 @@ class ReaderSettings {
     this.readerTheme = ReaderTheme.light,
     this.themeMode = ReaderThemeMode.light,
     this.brightness = 1.0,
+    this.zoomLevel = 1.0,
     this.showProgressBar = true,
     this.showBatteryTime = true,
     this.enableTts = false,
@@ -61,6 +63,7 @@ class ReaderSettings {
     ReaderTheme? readerTheme,
     ReaderThemeMode? themeMode,
     double? brightness,
+    double? zoomLevel,
     bool? showProgressBar,
     bool? showBatteryTime,
     bool? enableTts,
@@ -82,6 +85,7 @@ class ReaderSettings {
       readerTheme: readerTheme ?? this.readerTheme,
       themeMode: themeMode ?? this.themeMode,
       brightness: brightness ?? this.brightness,
+      zoomLevel: zoomLevel ?? this.zoomLevel,
       showProgressBar: showProgressBar ?? this.showProgressBar,
       showBatteryTime: showBatteryTime ?? this.showBatteryTime,
       enableTts: enableTts ?? this.enableTts,
@@ -102,6 +106,12 @@ class ReaderSettings {
         return 'system-ui, -apple-system, sans-serif';
     }
   }
+
+  /// 缩放后实际渲染的字号（用于内容重排）
+  double get effectiveFontSize => fontSize * zoomLevel;
+
+  /// 缩放后实际渲染的段落间距
+  double get effectiveParagraphSpacing => paragraphSpacing * zoomLevel;
 
   Map<String, String> toCssVariables() {
     return {

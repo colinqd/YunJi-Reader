@@ -68,6 +68,32 @@ abstract class AppLocalizations {
   String get readerPrevChapter;
   String get readerSettings;
   String get readerProgress;
+  String get readerBack;
+  String get readerToc;
+  String get readerSearch;
+  String get readerAddBookmark;
+  String get readerViewBookmarks;
+  String get readerViewHighlights;
+  String get readerTheme;
+  String get readerTocHeader;
+  String get readerParagraphSpacing;
+  String get readerMarginLabel;
+  String get readerMarginTop;
+  String get readerMarginBottom;
+  String get readerMarginLeft;
+  String get readerMarginRight;
+  String get readerFontSerif;
+  String get readerFontSans;
+  String get readerFontSystem;
+  String get readerShowProgressBar;
+  String get readerShowBatteryTime;
+  String get readerEnableTts;
+  String get readerEnableAutoScroll;
+  String get readerAutoScrollSpeed;
+  String get readerZoomIn;
+  String get readerZoomOut;
+  String get readerZoomReset;
+  String get readerCustomTheme;
 
   // 搜索
   String get searchHint;
@@ -257,6 +283,58 @@ class ZhLocalizations implements AppLocalizations {
   String get readerSettings => '阅读设置';
   @override
   String get readerProgress => '阅读进度';
+  @override
+  String get readerBack => '返回';
+  @override
+  String get readerToc => '目录';
+  @override
+  String get readerSearch => '书内搜索';
+  @override
+  String get readerAddBookmark => '添加书签';
+  @override
+  String get readerViewBookmarks => '查看书签';
+  @override
+  String get readerViewHighlights => '查看高亮';
+  @override
+  String get readerTheme => '阅读主题';
+  @override
+  String get readerTocHeader => '目录';
+  @override
+  String get readerParagraphSpacing => '段落间距';
+  @override
+  String get readerMarginLabel => '页面边距';
+  @override
+  String get readerMarginTop => '上';
+  @override
+  String get readerMarginBottom => '下';
+  @override
+  String get readerMarginLeft => '左';
+  @override
+  String get readerMarginRight => '右';
+  @override
+  String get readerFontSerif => '思源宋体';
+  @override
+  String get readerFontSans => '思源黑体';
+  @override
+  String get readerFontSystem => '系统默认';
+  @override
+  String get readerShowProgressBar => '显示阅读进度条';
+  @override
+  String get readerShowBatteryTime => '显示电量与时间';
+  @override
+  String get readerEnableTts => '启用语音朗读';
+  @override
+  String get readerEnableAutoScroll => '启用自动滚屏';
+  @override
+  String get readerAutoScrollSpeed => '自动滚屏速度';
+  @override
+  String get readerZoomIn => '放大';
+  @override
+  String get readerZoomOut => '缩小';
+  @override
+  String get readerZoomReset => '重置缩放';
+  @override
+  String get readerCustomTheme => '自定义';
 
   @override
   String get searchHint => '搜索书籍';
