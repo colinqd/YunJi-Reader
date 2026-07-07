@@ -14,6 +14,7 @@ class ReaderControls extends ConsumerWidget {
   final VoidCallback? onSearch;
   final VoidCallback? onBookmark;
   final VoidCallback? onOcrReflow;
+  final VoidCallback? onEncoding;
   final void Function(String)? onMenuSelected;
   final double progress;
   final String? chapterTitle;
@@ -32,6 +33,7 @@ class ReaderControls extends ConsumerWidget {
     this.onSearch,
     this.onBookmark,
     this.onOcrReflow,
+    this.onEncoding,
     this.onMenuSelected,
     required this.progress,
     this.chapterTitle,
@@ -98,6 +100,12 @@ class ReaderControls extends ConsumerWidget {
               icon: const Icon(Icons.text_snippet_outlined),
               onPressed: onOcrReflow,
               tooltip: 'OCR 再排版',
+            ),
+          if (onEncoding != null)
+            IconButton(
+              icon: const Icon(Icons.translate),
+              onPressed: onEncoding,
+              tooltip: '编码',
             ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),

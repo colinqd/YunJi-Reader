@@ -70,6 +70,9 @@ class Books extends Table {
 
   TextColumn get fileUri => text().withLength(max: 2000).nullable()();
 
+  /// TXT 文件编码（用户手动指定时存储，null 表示走自动检测）
+  TextColumn get txtEncoding => text().withLength(max: 32).nullable()();
+
   @override
   Set<Column> get primaryKey => {id};
 

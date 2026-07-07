@@ -113,6 +113,7 @@ class BookUiModel {
   final String? importSessionId;
   final bool isIndexed;
   final String? fileUri;
+  final String? txtEncoding;
 
   const BookUiModel({
     required this.id,
@@ -141,6 +142,7 @@ class BookUiModel {
     this.importSessionId,
     required this.isIndexed,
     this.fileUri,
+    this.txtEncoding,
   });
 
   factory BookUiModel.fromTable(Book book) {
@@ -171,6 +173,7 @@ class BookUiModel {
       importSessionId: book.importSessionId,
       isIndexed: book.isIndexed,
       fileUri: book.fileUri,
+      txtEncoding: book.txtEncoding,
     );
   }
 
@@ -202,6 +205,7 @@ class BookUiModel {
       importSessionId: Value.absentIfNull(importSessionId),
       isIndexed: Value(isIndexed),
       fileUri: Value.absentIfNull(fileUri),
+      txtEncoding: Value.absentIfNull(txtEncoding),
     );
   }
 
@@ -242,6 +246,7 @@ class BookUiModel {
     String? importSessionId,
     bool? isIndexed,
     String? fileUri,
+    String? txtEncoding,
   }) {
     return BookUiModel(
       id: id ?? this.id,
@@ -270,6 +275,7 @@ class BookUiModel {
       importSessionId: importSessionId ?? this.importSessionId,
       isIndexed: isIndexed ?? this.isIndexed,
       fileUri: fileUri ?? this.fileUri,
+      txtEncoding: txtEncoding ?? this.txtEncoding,
     );
   }
 }

@@ -208,6 +208,14 @@ class $BooksTable extends tables.Books with TableInfo<$BooksTable, Book> {
       additionalChecks: GeneratedColumn.checkTextLength(maxTextLength: 2000),
       type: DriftSqlType.string,
       requiredDuringInsert: false);
+  static const VerificationMeta _txtEncodingMeta =
+      const VerificationMeta('txtEncoding');
+  @override
+  late final GeneratedColumn<String> txtEncoding = GeneratedColumn<String>(
+      'txt_encoding', aliasedName, true,
+      additionalChecks: GeneratedColumn.checkTextLength(maxTextLength: 32),
+      type: DriftSqlType.string,
+      requiredDuringInsert: false);
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -235,7 +243,8 @@ class $BooksTable extends tables.Books with TableInfo<$BooksTable, Book> {
         importStatus,
         importSessionId,
         isIndexed,
-        fileUri
+        fileUri,
+        txtEncoding
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -366,6 +375,12 @@ class $BooksTable extends tables.Books with TableInfo<$BooksTable, Book> {
       context.handle(_fileUriMeta,
           fileUri.isAcceptableOrUnknown(data['file_uri']!, _fileUriMeta));
     }
+    if (data.containsKey('txt_encoding')) {
+      context.handle(
+          _txtEncodingMeta,
+          txtEncoding.isAcceptableOrUnknown(
+              data['txt_encoding']!, _txtEncodingMeta));
+    }
     return context;
   }
 
@@ -428,6 +443,8 @@ class $BooksTable extends tables.Books with TableInfo<$BooksTable, Book> {
           .read(DriftSqlType.bool, data['${effectivePrefix}is_indexed'])!,
       fileUri: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}file_uri']),
+      txtEncoding: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}txt_encoding']),
     );
   }
 
@@ -470,6 +487,9 @@ class Book extends DataClass implements Insertable<Book> {
   final String? importSessionId;
   final bool isIndexed;
   final String? fileUri;
+
+  /// TXT 文件编码（用户手动指定时存储，null 表示走自动检测）
+  final String? txtEncoding;
   const Book(
       {required this.id,
       required this.title,
@@ -496,7 +516,8 @@ class Book extends DataClass implements Insertable<Book> {
       required this.importStatus,
       this.importSessionId,
       required this.isIndexed,
-      this.fileUri});
+      this.fileUri,
+      this.txtEncoding});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -551,6 +572,9 @@ class Book extends DataClass implements Insertable<Book> {
     if (!nullToAbsent || fileUri != null) {
       map['file_uri'] = Variable<String>(fileUri);
     }
+    if (!nullToAbsent || txtEncoding != null) {
+      map['txt_encoding'] = Variable<String>(txtEncoding);
+    }
     return map;
   }
 
@@ -599,6 +623,9 @@ class Book extends DataClass implements Insertable<Book> {
       fileUri: fileUri == null && nullToAbsent
           ? const Value.absent()
           : Value(fileUri),
+      txtEncoding: txtEncoding == null && nullToAbsent
+          ? const Value.absent()
+          : Value(txtEncoding),
     );
   }
 
@@ -634,6 +661,7 @@ class Book extends DataClass implements Insertable<Book> {
       importSessionId: serializer.fromJson<String?>(json['importSessionId']),
       isIndexed: serializer.fromJson<bool>(json['isIndexed']),
       fileUri: serializer.fromJson<String?>(json['fileUri']),
+      txtEncoding: serializer.fromJson<String?>(json['txtEncoding']),
     );
   }
   @override
@@ -668,6 +696,7 @@ class Book extends DataClass implements Insertable<Book> {
       'importSessionId': serializer.toJson<String?>(importSessionId),
       'isIndexed': serializer.toJson<bool>(isIndexed),
       'fileUri': serializer.toJson<String?>(fileUri),
+      'txtEncoding': serializer.toJson<String?>(txtEncoding),
     };
   }
 
@@ -697,7 +726,8 @@ class Book extends DataClass implements Insertable<Book> {
           tables.ImportStatus? importStatus,
           Value<String?> importSessionId = const Value.absent(),
           bool? isIndexed,
-          Value<String?> fileUri = const Value.absent()}) =>
+          Value<String?> fileUri = const Value.absent(),
+          Value<String?> txtEncoding = const Value.absent()}) =>
       Book(
         id: id ?? this.id,
         title: title ?? this.title,
@@ -727,6 +757,7 @@ class Book extends DataClass implements Insertable<Book> {
             : this.importSessionId,
         isIndexed: isIndexed ?? this.isIndexed,
         fileUri: fileUri.present ? fileUri.value : this.fileUri,
+        txtEncoding: txtEncoding.present ? txtEncoding.value : this.txtEncoding,
       );
   Book copyWithCompanion(BooksCompanion data) {
     return Book(
@@ -768,6 +799,8 @@ class Book extends DataClass implements Insertable<Book> {
           : this.importSessionId,
       isIndexed: data.isIndexed.present ? data.isIndexed.value : this.isIndexed,
       fileUri: data.fileUri.present ? data.fileUri.value : this.fileUri,
+      txtEncoding:
+          data.txtEncoding.present ? data.txtEncoding.value : this.txtEncoding,
     );
   }
 
@@ -799,7 +832,8 @@ class Book extends DataClass implements Insertable<Book> {
           ..write('importStatus: $importStatus, ')
           ..write('importSessionId: $importSessionId, ')
           ..write('isIndexed: $isIndexed, ')
-          ..write('fileUri: $fileUri')
+          ..write('fileUri: $fileUri, ')
+          ..write('txtEncoding: $txtEncoding')
           ..write(')'))
         .toString();
   }
@@ -831,7 +865,8 @@ class Book extends DataClass implements Insertable<Book> {
         importStatus,
         importSessionId,
         isIndexed,
-        fileUri
+        fileUri,
+        txtEncoding
       ]);
   @override
   bool operator ==(Object other) =>
@@ -862,7 +897,8 @@ class Book extends DataClass implements Insertable<Book> {
           other.importStatus == this.importStatus &&
           other.importSessionId == this.importSessionId &&
           other.isIndexed == this.isIndexed &&
-          other.fileUri == this.fileUri);
+          other.fileUri == this.fileUri &&
+          other.txtEncoding == this.txtEncoding);
 }
 
 class BooksCompanion extends UpdateCompanion<Book> {
@@ -892,6 +928,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
   final Value<String?> importSessionId;
   final Value<bool> isIndexed;
   final Value<String?> fileUri;
+  final Value<String?> txtEncoding;
   final Value<int> rowid;
   const BooksCompanion({
     this.id = const Value.absent(),
@@ -920,6 +957,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     this.importSessionId = const Value.absent(),
     this.isIndexed = const Value.absent(),
     this.fileUri = const Value.absent(),
+    this.txtEncoding = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   BooksCompanion.insert({
@@ -949,6 +987,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     this.importSessionId = const Value.absent(),
     this.isIndexed = const Value.absent(),
     this.fileUri = const Value.absent(),
+    this.txtEncoding = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : title = Value(title),
         format = Value(format),
@@ -982,6 +1021,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
     Expression<String>? importSessionId,
     Expression<bool>? isIndexed,
     Expression<String>? fileUri,
+    Expression<String>? txtEncoding,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1011,6 +1051,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
       if (importSessionId != null) 'import_session_id': importSessionId,
       if (isIndexed != null) 'is_indexed': isIndexed,
       if (fileUri != null) 'file_uri': fileUri,
+      if (txtEncoding != null) 'txt_encoding': txtEncoding,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1042,6 +1083,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
       Value<String?>? importSessionId,
       Value<bool>? isIndexed,
       Value<String?>? fileUri,
+      Value<String?>? txtEncoding,
       Value<int>? rowid}) {
     return BooksCompanion(
       id: id ?? this.id,
@@ -1070,6 +1112,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
       importSessionId: importSessionId ?? this.importSessionId,
       isIndexed: isIndexed ?? this.isIndexed,
       fileUri: fileUri ?? this.fileUri,
+      txtEncoding: txtEncoding ?? this.txtEncoding,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1157,6 +1200,9 @@ class BooksCompanion extends UpdateCompanion<Book> {
     if (fileUri.present) {
       map['file_uri'] = Variable<String>(fileUri.value);
     }
+    if (txtEncoding.present) {
+      map['txt_encoding'] = Variable<String>(txtEncoding.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1192,6 +1238,7 @@ class BooksCompanion extends UpdateCompanion<Book> {
           ..write('importSessionId: $importSessionId, ')
           ..write('isIndexed: $isIndexed, ')
           ..write('fileUri: $fileUri, ')
+          ..write('txtEncoding: $txtEncoding, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -5339,6 +5386,7 @@ typedef $$BooksTableCreateCompanionBuilder = BooksCompanion Function({
   Value<String?> importSessionId,
   Value<bool> isIndexed,
   Value<String?> fileUri,
+  Value<String?> txtEncoding,
   Value<int> rowid,
 });
 typedef $$BooksTableUpdateCompanionBuilder = BooksCompanion Function({
@@ -5368,6 +5416,7 @@ typedef $$BooksTableUpdateCompanionBuilder = BooksCompanion Function({
   Value<String?> importSessionId,
   Value<bool> isIndexed,
   Value<String?> fileUri,
+  Value<String?> txtEncoding,
   Value<int> rowid,
 });
 
@@ -5462,6 +5511,9 @@ class $$BooksTableFilterComposer extends Composer<_$AppDatabase, $BooksTable> {
 
   ColumnFilters<String> get fileUri => $composableBuilder(
       column: $table.fileUri, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get txtEncoding => $composableBuilder(
+      column: $table.txtEncoding, builder: (column) => ColumnFilters(column));
 }
 
 class $$BooksTableOrderingComposer
@@ -5553,6 +5605,9 @@ class $$BooksTableOrderingComposer
 
   ColumnOrderings<String> get fileUri => $composableBuilder(
       column: $table.fileUri, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get txtEncoding => $composableBuilder(
+      column: $table.txtEncoding, builder: (column) => ColumnOrderings(column));
 }
 
 class $$BooksTableAnnotationComposer
@@ -5642,6 +5697,9 @@ class $$BooksTableAnnotationComposer
 
   GeneratedColumn<String> get fileUri =>
       $composableBuilder(column: $table.fileUri, builder: (column) => column);
+
+  GeneratedColumn<String> get txtEncoding => $composableBuilder(
+      column: $table.txtEncoding, builder: (column) => column);
 }
 
 class $$BooksTableTableManager extends RootTableManager<
@@ -5693,6 +5751,7 @@ class $$BooksTableTableManager extends RootTableManager<
             Value<String?> importSessionId = const Value.absent(),
             Value<bool> isIndexed = const Value.absent(),
             Value<String?> fileUri = const Value.absent(),
+            Value<String?> txtEncoding = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               BooksCompanion(
@@ -5722,6 +5781,7 @@ class $$BooksTableTableManager extends RootTableManager<
             importSessionId: importSessionId,
             isIndexed: isIndexed,
             fileUri: fileUri,
+            txtEncoding: txtEncoding,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -5751,6 +5811,7 @@ class $$BooksTableTableManager extends RootTableManager<
             Value<String?> importSessionId = const Value.absent(),
             Value<bool> isIndexed = const Value.absent(),
             Value<String?> fileUri = const Value.absent(),
+            Value<String?> txtEncoding = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               BooksCompanion.insert(
@@ -5780,6 +5841,7 @@ class $$BooksTableTableManager extends RootTableManager<
             importSessionId: importSessionId,
             isIndexed: isIndexed,
             fileUri: fileUri,
+            txtEncoding: txtEncoding,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0

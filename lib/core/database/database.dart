@@ -70,14 +70,18 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (Migrator m) async {
           await m.createAll();
         },
-        onUpgrade: (Migrator m, int from, int to) async {},
+        onUpgrade: (Migrator m, int from, int to) async {
+          if (from < 2) {
+            await m.addColumn(books, books.txtEncoding);
+          }
+        },
       );
 
   // ==================== Book Queries ====================
@@ -127,6 +131,12 @@ class AppDatabase extends _$AppDatabase {
       readingProgress: Value(progress),
       lastReadAt: Value(DateTime.now()),
     ));
+  }
+
+  /// 更新 TXT 书籍的编码选择（用户手动指定时调用）
+  Future<void> updateBookTxtEncoding(String bookId, String? encoding) {
+    return (update(books)..where((b) => b.id.equals(bookId)))
+        .write(BooksCompanion(txtEncoding: Value(encoding)));
   }
 
   /// 切换收藏状态

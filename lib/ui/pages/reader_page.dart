@@ -14,6 +14,7 @@ import '../../core/reader/ocr_reflow_service.dart' as ocr_service;
 import '../../core/reader/pdf_text_extractor.dart' as pdf_engine;
 import '../../core/reader/txt_reader.dart' as txt_engine;
 import '../../core/reader/docx_reader.dart' as docx_engine;
+import '../../core/reader/encoding_service.dart';
 import '../../ffi/native_bridge.dart' show NativeFunctionTable;
 import '../../ffi/native_runtime.dart' show NativeRuntime;
 import '../../ffi/ocr_engine.dart' show OcrEngine;
@@ -24,6 +25,7 @@ import '../../state/library_state.dart';
 import '../widgets/reader_controls.dart';
 import '../widgets/toc_drawer.dart';
 import '../widgets/text_selection_toolbar.dart' as custom_toolbar;
+import '../widgets/encoding_dialog.dart' as encoding_dialog;
 
 class ReaderPage extends ConsumerStatefulWidget {
   final String bookId;
@@ -44,6 +46,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
 
   ReaderBook? _readerBook;
   BookUiModel? _currentBook;
+
+  /// 当前 TXT 书籍使用的编码（仅 TXT 格式有意义）
+  TxtEncoding _txtEncoding = TxtEncoding.auto;
 
   int _currentPage = 1;
   double _currentProgress = 0.0;
@@ -181,9 +186,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             bookId: book.id,
           );
         case BookFormat.txt:
+          // 读取用户保存的编码偏好；首次打开为 auto
+          final saved = TxtEncoding.fromDbValue(book.txtEncoding);
+          _txtEncoding = saved;
           readerBook = await txt_engine.TxtReader.parse(
             readPath,
             bookId: book.id,
+            encoding: saved,
           );
         case BookFormat.docx:
           // 同时支持 .docx 和旧版 .doc（OLE 格式尽力解析）
@@ -217,9 +226,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           );
         default:
           // 其他格式尝试作为 TXT 处理
+          final saved = TxtEncoding.fromDbValue(book.txtEncoding);
+          _txtEncoding = saved;
           readerBook = await txt_engine.TxtReader.parse(
             readPath,
             bookId: book.id,
+            encoding: saved,
           );
       }
 
@@ -401,6 +413,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 onSearch: _onSearchTap,
                 onBookmark: _onBookmarkTap,
                 onOcrReflow: _supportsOcrReflow() ? _onOcrReflowTap : null,
+                onEncoding: _supportsEncodingSwitch() ? _onEncodingTap : null,
                 onMenuSelected: _onMenuSelected,
                 hasBookmark: _hasBookmark,
                 progress: _currentProgress,
@@ -422,6 +435,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 onSearch: _onSearchTap,
                 onBookmark: _onBookmarkTap,
                 onOcrReflow: _supportsOcrReflow() ? _onOcrReflowTap : null,
+                onEncoding: _supportsEncodingSwitch() ? _onEncodingTap : null,
                 onMenuSelected: _onMenuSelected,
                 hasBookmark: _hasBookmark,
                 progress: _currentProgress,
@@ -864,6 +878,78 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final book = _currentBook;
     if (book == null) return false;
     return book.format == BookFormat.pdf || book.format == BookFormat.image;
+  }
+
+  /// 当前文件是否支持手动切换编码（仅 TXT 系列格式）
+  bool _supportsEncodingSwitch() {
+    final book = _currentBook;
+    if (book == null) return false;
+    return book.format == BookFormat.txt;
+  }
+
+  Future<void> _onEncodingTap() async {
+    final book = _currentBook;
+    final readerBook = _readerBook;
+    if (book == null || readerBook == null) return;
+    if (!_supportsEncodingSwitch()) return;
+
+    // 显示编码选择对话框
+    final result = await encoding_dialog.showEncodingDialog(
+      context,
+      filePath: book.filePath,
+      current: _txtEncoding,
+    );
+    if (result == null) return;
+    if (result == _txtEncoding) return;
+
+    // 切换中显示 loading
+    if (!mounted) return;
+    setState(() => _isLoading = true);
+
+    try {
+      // 重新解析文件
+      final newReaderBook = await txt_engine.TxtReader.parse(
+        readerBook.filePath ?? book.filePath,
+        bookId: book.id,
+        encoding: result,
+      );
+
+      // 持久化到数据库
+      final db = ref.read(dbProvider).valueOrNull;
+      if (db != null) {
+        try {
+          await db.updateBookTxtEncoding(book.id, result.toDbValue());
+        } catch (e) {
+          debugPrint('保存编码偏好失败: $e');
+        }
+      }
+
+      // 更新本地状态
+      _currentBook = book.copyWith(txtEncoding: result.toDbValue());
+      if (!mounted) return;
+      setState(() {
+        _readerBook = newReaderBook;
+        _txtEncoding = result;
+        _isLoading = false;
+        _currentPage = 1;
+        _currentProgress = 0.0;
+        _currentChapter =
+            newReaderBook.toc.isNotEmpty ? newReaderBook.toc.first.title : null;
+        _showControls = false;
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已切换到 ${result.displayName}')),
+        );
+      }
+    } catch (e, st) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('切换编码失败: $e')),
+      );
+      debugPrint('Encoding switch failed: $e\n$st');
+    }
   }
 
   Future<void> _onOcrReflowTap() async {
