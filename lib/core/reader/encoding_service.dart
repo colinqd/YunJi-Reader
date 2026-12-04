@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:charset_converter/charset_converter.dart';
@@ -91,6 +92,16 @@ class EncodingService {
     }
   }
 
+  /// 只读文件前缀，避免预览大文件时整体载入内存。
+  static Future<Uint8List> readPreviewBytes(File file) async {
+    final handle = await file.open();
+    try {
+      return await handle.read(8192);
+    } finally {
+      await handle.close();
+    }
+  }
+
   /// 预览：仅解码前 [maxBytes] 字节，返回可能截断的字符串。
   ///
   /// 用于编码选择对话框实时预览，避免对大文件全量解码。
@@ -136,9 +147,11 @@ class EncodingService {
     }
     final highRatio = sample.isEmpty ? 0.0 : highBytes / sample.length;
 
-    // 3. UTF-8 严格解码
+    // 3. UTF-8 严格校验
     if (_isValidUtf8(bytes)) {
-      return String.fromCharCodes(bytes);
+      // 必须按 UTF-8 解码：String.fromCharCodes 会把每个字节当成独立码点，
+      // 中文等非 ASCII 内容将变成乱码。
+      return utf8.decode(bytes);
     }
 
     // 4. UTF-8 失败，尝试 GBK（最高优先级，中文最常见）

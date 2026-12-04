@@ -52,6 +52,7 @@ class _EncodingSheetState extends State<_EncodingSheet> {
   String _preview = '';
   bool _loading = true;
   Uint8List? _bytes;
+  int _previewRequest = 0;
 
   @override
   void initState() {
@@ -62,35 +63,35 @@ class _EncodingSheetState extends State<_EncodingSheet> {
 
   Future<void> _loadBytes() async {
     try {
-      final file = File(widget.filePath);
-      // 仅读取前 8KB 用于预览，避免大文件全量加载
-      final full = await file.readAsBytes();
-      _bytes = full.length > 8192 ? Uint8List.sublistView(full, 0, 8192) : full;
-    } catch (_) {
-      _bytes = Uint8List(0);
+      _bytes = await EncodingService.readPreviewBytes(File(widget.filePath));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _preview = '（无法读取文件：$e）';
+        _loading = false;
+      });
+      return;
     }
-    await _refreshPreview();
+    if (mounted) await _refreshPreview();
   }
 
   Future<void> _refreshPreview() async {
-    if (_bytes == null) return;
+    final bytes = _bytes;
+    if (bytes == null) return;
+    final request = ++_previewRequest;
+    final encoding = _selected;
     setState(() => _loading = true);
+    String text;
     try {
-      final text = await EncodingService.preview(_bytes!, _selected);
-      if (mounted) {
-        setState(() {
-          _preview = text;
-          _loading = false;
-        });
-      }
+      text = await EncodingService.preview(bytes, encoding);
     } catch (e) {
-      if (mounted) {
-        setState(() {
-          _preview = '（解码失败：$e）';
-          _loading = false;
-        });
-      }
+      text = '（解码失败：$e）';
     }
+    if (!mounted || request != _previewRequest) return;
+    setState(() {
+      _preview = text;
+      _loading = false;
+    });
   }
 
   @override
@@ -166,7 +167,7 @@ class _EncodingSheetState extends State<_EncodingSheet> {
               child: Container(
                 width: double.infinity,
                 color: theme.colorScheme.surfaceContainerHighest
-                    .withOpacity(0.3),
+                    .withValues(alpha: 0.3),
                 padding: const EdgeInsets.all(12),
                 child: _loading
                     ? const Center(

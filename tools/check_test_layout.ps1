@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Drawing
+﻿Add-Type -AssemblyName System.Drawing
 $img = [System.Drawing.Bitmap]::FromFile('d:\MyProg\Read\assets\tmp\test_layout.png')
 Write-Host "Size: $($img.Width)x$($img.Height)"
 

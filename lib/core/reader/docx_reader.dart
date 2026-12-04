@@ -114,8 +114,10 @@ class DocxReader {
       final name = entry.name.toLowerCase();
       if (name == 'word/document.xml' || name == 'word/document2.xml') {
         final xmlBytes = entry.content as List<int>;
-        final xmlString = await CharsetConverter.decode('utf-8', Uint8List.fromList(xmlBytes))
-            ?? String.fromCharCodes(xmlBytes);
+        final xmlString = await CharsetConverter.decode(
+          'utf-8',
+          Uint8List.fromList(xmlBytes),
+        );
 
         try {
           final document = XmlDocument.parse(xmlString);
@@ -212,7 +214,7 @@ class DocxReader {
 
     // 方法 2: 尝试按 GBK 解码
     try {
-      return await CharsetConverter.decode('GB18030', Uint8List.fromList(bytes)) ?? '';
+      return await CharsetConverter.decode('GB18030', Uint8List.fromList(bytes));
     } catch (_) {}
 
     return '';
@@ -266,10 +268,10 @@ class DocxReader {
   /// 将字节按文本方式读取
   static Future<String> _readDocAsText(List<int> bytes) async {
     try {
-      return await CharsetConverter.decode('utf-8', Uint8List.fromList(bytes)) ?? '';
+      return await CharsetConverter.decode('utf-8', Uint8List.fromList(bytes));
     } catch (_) {
       try {
-        return await CharsetConverter.decode('GB18030', Uint8List.fromList(bytes)) ?? '';
+        return await CharsetConverter.decode('GB18030', Uint8List.fromList(bytes));
       } catch (_) {
         return String.fromCharCodes(bytes.where((b) => b < 0x80));
       }

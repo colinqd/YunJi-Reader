@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../l10n/app_localizations.dart';
 import '../../state/library_state.dart';
+import '../../state/search_history_provider.dart';
 import '../../core/search/search_engine.dart' as search_engine;
-
-final searchHistoryProvider = StateProvider<List<String>>((ref) => []);
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -99,20 +99,20 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             Icon(
               Icons.search,
               size: 64,
-              color: theme.colorScheme.primary.withOpacity(0.3),
+              color: theme.colorScheme.primary.withValues(alpha: 0.3),
             ),
             const SizedBox(height: 16),
             Text(
               l10n.searchHint,
               style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onSurface.withOpacity(0.5),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
               ),
             ),
             const SizedBox(height: 8),
             Text(
               l10n.searchEmpty,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurface.withOpacity(0.4),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
               ),
             ),
           ],
@@ -135,7 +135,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 ),
               ),
               TextButton(
-                onPressed: () => ref.read(searchHistoryProvider.notifier).state = [],
+                onPressed: () => ref.read(searchHistoryProvider.notifier).clear(),
                 child: Text(l10n.searchClearRecent),
               ),
             ],
@@ -147,7 +147,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 leading: Icon(
                   Icons.history,
                   size: 18,
-                  color: theme.colorScheme.onSurface.withOpacity(0.4),
+                  color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
                 ),
                 title: Text(
                   query,
@@ -156,6 +156,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 onTap: () {
                   _searchController.text = query;
                   ref.read(searchResultsProvider.notifier).search(query);
+                  ref.read(searchHistoryProvider.notifier).add(query);
                 },
               ),
             ),
@@ -176,13 +177,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             Icon(
               Icons.search_off,
               size: 64,
-              color: theme.colorScheme.onSurface.withOpacity(0.2),
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.2),
             ),
             const SizedBox(height: 16),
             Text(
               context.l10n.searchNoResults,
               style: theme.textTheme.titleMedium?.copyWith(
-                color: theme.colorScheme.onSurface.withOpacity(0.5),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
               ),
             ),
           ],
@@ -209,11 +210,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return Card(
       child: InkWell(
         onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(
-              builder: (_) => const _ReaderPlaceholder(),
-            ),
-          );
+          ref.read(searchHistoryProvider.notifier).add(_searchController.text);
+          context.push('/reader/${result.bookId}');
         },
         borderRadius: BorderRadius.circular(12),
         child: Padding(
@@ -229,13 +227,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     height: 52,
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(6),
-                      color: theme.colorScheme.surfaceVariant,
+                      color: theme.colorScheme.surfaceContainerHighest,
                     ),
                     child: Center(
                       child: Icon(
                         Icons.book,
                         size: 20,
-                        color: theme.colorScheme.onSurface.withOpacity(0.3),
+                        color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
                       ),
                     ),
                   ),
@@ -257,7 +255,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           Text(
                             result.author!,
                             style: theme.textTheme.bodySmall?.copyWith(
-                              color: theme.colorScheme.onSurface.withOpacity(0.5),
+                              color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                               fontSize: 12,
                             ),
                           ),
@@ -268,7 +266,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(8),
-                      color: theme.colorScheme.primary.withOpacity(0.1),
+                      color: theme.colorScheme.primary.withValues(alpha: 0.1),
                     ),
                     child: Text(
                       '${(result.score * 100).toStringAsFixed(0)}%',
@@ -286,7 +284,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(8),
-                    color: theme.colorScheme.surfaceVariant.withOpacity(0.5),
+                    color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
                   ),
                   child: RichText(
                     text: _buildHighlightedText(
@@ -317,7 +315,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         style: theme.textTheme.bodySmall?.copyWith(
           fontSize: 12,
           height: 1.4,
-          color: theme.colorScheme.onSurface.withOpacity(0.7),
+          color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
         ),
       );
     }
@@ -335,7 +333,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           style: theme.textTheme.bodySmall?.copyWith(
             fontSize: 12,
             height: 1.4,
-            color: theme.colorScheme.onSurface.withOpacity(0.7),
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
           ),
         ));
         break;
@@ -347,7 +345,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           style: theme.textTheme.bodySmall?.copyWith(
             fontSize: 12,
             height: 1.4,
-            color: theme.colorScheme.onSurface.withOpacity(0.7),
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.7),
           ),
         ));
       }
@@ -359,7 +357,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           height: 1.4,
           color: theme.colorScheme.primary,
           fontWeight: FontWeight.bold,
-          backgroundColor: theme.colorScheme.primary.withOpacity(0.1),
+          backgroundColor: theme.colorScheme.primary.withValues(alpha: 0.1),
         ),
       ));
 
@@ -367,17 +365,5 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
 
     return TextSpan(children: spans);
-  }
-}
-
-class _ReaderPlaceholder extends StatelessWidget {
-  const _ReaderPlaceholder();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: Text(context.l10n.readerTocTitle)),
-      body: const Center(child: CircularProgressIndicator()),
-    );
   }
 }

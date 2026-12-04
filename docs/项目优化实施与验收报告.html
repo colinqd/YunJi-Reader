@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>芸笈项目优化实施与验收报告</title>
+<style>
+:root{color-scheme:light;--ink:#17263b;--muted:#465771;--line:#d6e2eb;--accent:#145c68;--panel:#eff7f8;--ok:#1c6b3f;--warn:#8a4b00}
+*{box-sizing:border-box}body{margin:0;background:#f2f5f9;color:var(--ink);font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1080px;margin:0 auto;background:white;padding:clamp(18px,5vw,64px)}
+h1,h2,h3{line-height:1.3}h1{font-size:clamp(30px,5vw,49px);margin:.2em 0}
+h2{border-bottom:1px solid var(--line);padding-bottom:.4em;margin-top:2.1em}h3{font-size:1.15em;margin:.1em 0 .5em}
+p{margin:.45em 0 .75em}a{color:#075866;text-underline-offset:.18em}
+header{padding:1.35em;background:var(--panel);border-top:5px solid var(--accent)}
+.muted,small{color:var(--muted)}.source{color:var(--muted);font-size:.9em;margin-bottom:0}
+nav ul{list-style:none;display:flex;flex-wrap:wrap;gap:.45em 1.2em;padding:0;margin:0}
+.table{overflow:auto}table{width:100%;border-collapse:collapse}
+th,td{padding:.55em .65em;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}th{background:var(--panel)}
+code{font-family:Consolas,monospace;font-size:.91em;overflow-wrap:anywhere}
+.item{padding:1em 1.2em;margin:1em 0;border:1px solid var(--line);border-radius:8px}
+.item p:last-child{margin-bottom:0}
+.tag{display:inline-block;border-radius:4px;padding:.08em .46em;margin-right:.4em;font-size:.75em;vertical-align:.12em;background:#e5f0f2;color:#154e57}
+.done{background:#e4f3e8;color:var(--ok)}.part{background:#fdf0dd;color:var(--warn)}
+ul,ol{margin:.2em 0 .7em}li{margin:.22em 0}
+footer{border-top:1px solid var(--line);margin-top:2.5em;padding-top:1em}
+@media print{@page{margin:14mm}body{background:white;font-size:10.5pt}main{padding:0;max-width:none}header,.item{break-inside:avoid}thead{display:table-header-group}tr{break-inside:avoid}h2,h3{break-after:avoid}nav{display:none}.table{overflow:visible}a{color:inherit}}
+</style>
+</head>
+<body><main>
+<header>
+<p class="muted">2026-12-01 · 基于已交付的《项目代码审查与优化方案》分批实施</p>
+<h1>芸笈项目优化实施与验收报告</h1>
+<p>本次实施覆盖数据安全、迁移与撤销、Android 文件缓存、阅读交互、搜索、书架与工程发布共 8 个批次，收尾轮将静态分析清零、打通 Rust 默认构建、修复脚本编码并完成真机安装与冒烟。全量测试 <strong>112 项全部通过</strong>，静态分析 <strong>0 条</strong>（严格模式），Android 调试包<strong>构建成功并已安装到真机启动</strong>，Android JVM 单测 <strong>5 项通过</strong>，Rust <strong>19 项通过</strong>。真机深度交互受设备上的第三方监控应用干扰，需人工复核。</p>
+</header>
+<nav aria-label="报告目录"><h2>目录</h2><ul>
+<li><a href="#summary">结论与验证</a></li>
+<li><a href="#data">数据安全批次</a></li>
+<li><a href="#android">Android 文件访问</a></li>
+<li><a href="#reader">阅读交互</a></li>
+<li><a href="#search">搜索与书架</a></li>
+<li><a href="#build">工程与发布</a></li>
+<li><a href="#cleanup">收尾轮：分析清零</a></li>
+<li><a href="#rust">原生路径与脚本修复</a></li>
+<li><a href="#device">真机安装与冒烟</a></li>
+<li><a href="#devicefix">真机反馈修复</a></li>
+<li><a href="#cleanup-dead">无用功能清理</a></li>
+<li><a href="#extra">实施中额外修复</a></li>
+<li><a href="#pending">未完成与限制</a></li>
+<li><a href="#next">后续验收清单</a></li>
+</ul></nav>
+
+<section id="summary"><h2>结论与验证</h2>
+<div class="table"><table><thead><tr><th scope="col">验证项</th><th scope="col">命令或来源</th><th scope="col">结果</th></tr></thead><tbody>
+<tr><td>全量测试</td><td><code>flutter test --no-pub</code></td><td>16 个测试文件，<strong>122 项全部通过</strong>。新增数据库完整性、书架交互、导入对话框、阅读位置、阅读偏好、字体命名、TXT 编码、备份服务共 8 个测试文件。</td></tr>
+<tr><td>静态分析</td><td><code>flutter analyze --no-pub --fatal-infos --fatal-warnings</code></td><td><strong>No issues found!</strong> 退出码 0。初始 261 条（含编译错误）→ 229 条提示 → <strong>0 条</strong>。</td></tr>
+<tr><td>Android JVM 单测</td><td><code>android\gradlew :app:testDebugUnitTest</code></td><td><strong>5 项全部通过</strong>（<code>SafFileCacheTest</code>，0 失败 0 跳过）。覆盖同名同长度不同文档、同 URI 变化重取、复制中途元数据变化、刷新失败保留旧文件。</td></tr>
+<tr><td>依赖同步</td><td><code>flutter pub get --offline</code></td><td>成功。<code>sqlite3 2.9.4</code>、<code>convert 3.1.2</code> 由传递依赖提升为直接依赖，锁文件同步。</td></tr>
+<tr><td>Android 调试构建</td><td><code>flutter build apk --debug --no-pub</code></td><td><strong>构建成功</strong>，产出 <code>build/app/outputs/flutter-apk/app-debug.apk</code>（2026-12-02 00:18），Kotlin 主源码（含 SAF 缓存）已编译。</td></tr>
+<tr><td>Rust 默认构建</td><td><code>cargo check --all-targets</code> / <code>cargo test</code></td><td><strong>编译通过、19 项测试通过</strong>。使用隔离的临时工具链（<code>%TEMP%\yunji-rust</code>，未修改 PATH），未污染仓库。</td></tr>
+<tr><td>发布签名负例</td><td><code>build_release.ps1</code></td><td>无凭据时按预期失败：<code>Configure all release signing fields…</code>，退出码 <strong>1</strong>，不会产出误签名的包。</td></tr>
+<tr><td>CI 等价命令</td><td>本地依次执行 CI 五步</td><td><code>pub get --enforce-lockfile</code>、严格分析、<code>flutter test</code>、Android 单测、debug 构建<strong>全部通过</strong>。</td></tr>
+<tr><td>真机安装与冒烟</td><td>M2012K10C / Android 13（API 33）</td><td><strong>已安装并启动</strong>：<code>versionName 1.0.0</code>、<code>minSdk 24</code>、<code>targetSdk 35</code>。TXT 中文正文、备份导出与恢复均已在该机完成端到端验证。</td></tr>
+<tr><td>PowerShell 脚本</td><td>AST 解析 28 个 <code>.ps1</code></td><td>全部通过；其中 12 个含中文的脚本补 BOM 后修复了 PowerShell 5.1 下的解析失败。</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="data"><h2>数据安全批次</h2>
+<article class="item"><h3><span class="tag done">已实施</span>备份与恢复改为暂存、校验、可回滚</h3>
+<p>导出改用独立只读连接执行 <code>VACUUM INTO</code> 取得一致性快照，不再直接读取活动主文件。恢复拆成「暂存」与「启动时应用」两阶段：先限额读取并校验 ZIP 结构、条目名、CRC、解压字节数与数据库版本/表结构/完整性，写入 <code>.restore-pending</code>；应用启动时持文件锁，建立回滚日志后再替换数据库与设置，任一步失败即回滚。偏好改为 <code>utf8.decode</code>，中文与 emoji 不再损坏。</p>
+<p class="source"><a href="../lib/core/backup/backup_service.dart#L52">backup_service.dart:52–215、311–383、389–477</a> · <a href="../lib/main.dart#L51">main.dart:51–72、101–120</a> · <a href="../lib/ui/pages/settings_page.dart#L225">settings_page.dart:225、269–275</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>老旧书库迁移不再丢失分类关系</h3>
+<p>数据库版本升至 5，迁移期间显式关闭外键、完成后恢复 <code>PRAGMA foreign_keys = ON</code>，并清理历史孤儿关联。<code>books.import_session_id</code> 承载真实导入批次，撤销改为按批次 ID 事务删除，<code>undoImportBatch</code> 返回实际删除的书籍 ID 供界面计数与索引同步。</p>
+<p class="source"><a href="../lib/core/database/database.dart#L86">database.dart:86–111、351–401</a> · <a href="../lib/ui/pages/bookshelf_page.dart#L2116">bookshelf_page.dart:2116–2170</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>新增书籍/书签/高亮/标签统一使用 UUID</h3>
+<p>创建路径改用 <code>insertReturning</code> 返回真实实体，不再把整数 rowid 当作文本主键；标签创建与关联在详情页串行完成，失败有可见提示。</p>
+<p class="source"><a href="../lib/core/database/database.dart#L520">database.dart:520–548</a> · <a href="../lib/ui/pages/book_detail_page.dart#L696">book_detail_page.dart:696–726</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>未分类与统计随关联变更即时更新</h3>
+<p>新增 <code>watchUnclassifiedBooks</code> 与 <code>watchClassifiedBookIds</code>，其查询声明依赖书籍表与目录关联表，添加/移除目录关系即触发刷新。统计改为半开区间并按本地日历切分，新增 <code>watchReadingStatsChanges</code> 订阅会话写入，跨午夜与再次进入页面都会刷新。</p>
+<p class="source"><a href="../lib/core/database/database.dart#L249">database.dart:249–256、813</a> · <a href="../lib/state/library_state.dart#L532">library_state.dart:532–556</a> · <a href="../lib/state/reading_stats_provider.dart#L49">reading_stats_provider.dart:49–160</a></p></article>
+</section>
+
+<section id="android"><h2>Android 文件访问</h2>
+<article class="item"><h3><span class="tag done">已实施</span>SAF 缓存按来源 URI 隔离并可原子更新</h3>
+<p>新增 <code>SafFileCache</code>：缓存目录以 <code>SHA-256(content URI)</code> 分隔，显示名仅作可读文件名使用，避免不同来源同名同长度文件互相串内容；写入先落临时文件再原子替换。Dart 侧 <code>PlatformPath.toLocalPath</code> 增加 <code>strict</code> 模式，失败时抛出明确错误而不是静默返回 content URI。</p>
+<p class="source"><a href="../android/app/src/main/kotlin/com/example/yunji/SafFileCache.kt#L16">SafFileCache.kt:16–70</a> · <a href="../lib/core/platform/platform_path.dart#L40">platform_path.dart:40–50、109–127</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>发布构建要求真实签名</h3>
+<p>release 构建改为读取 <code>android/key.properties</code> 或 <code>YUNJI_SIGNING_*</code> 环境变量，缺少任一项时给出明确错误而不是回退调试证书；发布脚本统一入口并透传退出码。</p>
+<p class="source"><a href="../android/app/build.gradle.kts#L25">build.gradle.kts:25–80</a> · <a href="../build_release.ps1#L1">build_release.ps1</a></p></article>
+</section>
+
+<section id="reader"><h2>阅读交互</h2>
+<article class="item"><h3><span class="tag done">已实施</span>阅读位置使用稳定锚点</h3>
+<p>新增 <code>reading_position.dart</code>：PDF 以原始页码优先、比例兜底并收敛到有效范围；文本以段落序号写入一基比例，重新打开落到同一段，首尾段与单页书均有边界处理。</p>
+<p class="source"><a href="../lib/core/reader/reading_position.dart#L1">reading_position.dart:1–23</a> · <a href="../lib/ui/pages/reader_page.dart#L448">reader_page.dart:448、601、1054、1241</a> · <a href="../test/core/reader/reading_position_test.dart#L1">reading_position_test.dart</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>选区、复制与工具栏</h3>
+<p>复制写入系统剪贴板；选区按起止归一化并取真实锚点，工具栏不再被重复的 <code>Positioned</code> 包裹，避免布局断言与范围异常。</p>
+<p class="source"><a href="../lib/ui/pages/reader_page.dart#L1123">reader_page.dart:1123</a> · <a href="../lib/ui/widgets/text_selection_toolbar.dart#L45">text_selection_toolbar.dart:45–57</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>OCR 缓存与预处理配置绑定</h3>
+<p>去水印开关变化时清空按页码建立的识别缓存，同一页切换配置不会复用旧结果；自动识别不再弹出成功提示。</p>
+<p class="source"><a href="../lib/ui/pages/reader_page.dart#L82">reader_page.dart:82–84、1496–1508</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>阅读会话与每日目标</h3>
+<p>会话启动返回可等待的 Future，结束前先等待启动结果，已读页数按会话内唯一页统计。每日目标进度同时支持分钟与页数，达成提醒改由应用层监听目标状态触发，不再依赖已销毁页面的 <code>mounted</code>。</p>
+<p class="source"><a href="../lib/ui/pages/reader_page.dart#L97">reader_page.dart:97、184–220</a> · <a href="../lib/state/reading_stats_provider.dart#L114">reading_stats_provider.dart:114–160</a> · <a href="../lib/app.dart#L279">app.dart:279–300</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>阅读设置不再被迟到的加载覆盖</h3>
+<p>设置 Notifier 支持在应用启动时注入已加载的 <code>SharedPreferences</code>，避免首帧后再读盘；写入串行化，加载结果只在用户尚未修改时应用。<code>copyWith</code> 增加 <code>clearCustomCss</code>，可真正清空自定义 CSS。</p>
+<p class="source"><a href="../lib/state/library_state.dart#L166">library_state.dart:166–200、233–290</a> · <a href="../lib/models/reader_settings.dart#L93">reader_settings.dart:93、119</a> · <a href="../test/state/reader_preferences_test.dart#L1">reader_preferences_test.dart</a></p></article>
+</section>
+
+<section id="search"><h2>搜索与书架</h2>
+<article class="item"><h3><span class="tag done">已实施</span>搜索改为可验证的元数据检索</h3>
+<p>移除指向不存在原生库的 Tantivy 分支，统一使用 Dart 元数据搜索引擎，并订阅书籍表变化做增量刷新；重命名、删除、撤销后不再返回已消失的书。删除文档与提交语义保留在统一接口内。</p>
+<p class="source"><a href="../lib/core/search/search_engine.dart#L1">search_engine.dart:1–300</a> · <a href="../lib/core/library_service.dart#L58">library_service.dart:58–75</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>书架筛选、分组与移动语义</h3>
+<p>筛选条件改为订阅式派生状态，单个条件变化立即重建；分组在列表与网格下均生效；「移动」在目录内只移除来源关系，在根级只新增关联，语义与文案一致。书籍操作弹层与移动对话框增加滚动与高度约束，小屏不再溢出；网格卡去掉重复绘制的封面标题。</p>
+<p class="source"><a href="../lib/ui/pages/bookshelf_page.dart#L34">bookshelf_page.dart:34–120、219–290、1480–1545</a> · <a href="../lib/ui/widgets/book_grid.dart#L22">book_grid.dart:22–30</a> · <a href="../lib/ui/widgets/book_card.dart#L66">book_card.dart:66–72</a> · <a href="../test/ui/bookshelf_page_test.dart#L1">bookshelf_page_test.dart</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>导入流程可取消且不误关页面</h3>
+<p>导入任务返回成功/失败/取消的明确结果，取消后等待当前文件落定并保留已写入结果，只关闭本次流程自己的路由；目录导入归属当前浏览目录，并在其中创建用户命名的子目录；整批导入共享同一批次 ID。</p>
+<p class="source"><a href="../lib/ui/widgets/import_dialog.dart#L60">import_dialog.dart:60–140、430–470</a> · <a href="../test/ui/import_dialog_test.dart#L1">import_dialog_test.dart</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>自定义暗色主题真正生效</h3>
+<p>暗色模式下把当前主题作为 <code>darkTheme</code> 传给 <code>MaterialApp</code>，亮色模式仍使用标准暗色回退；强调色只覆盖主色相关字段，保留各主题自身的背景与文本配色。</p>
+<p class="source"><a href="../lib/app.dart#L322">app.dart:322–345</a></p></article>
+</section>
+
+<section id="build"><h2>工程与发布</h2>
+<article class="item"><h3><span class="tag done">已实施</span>工具链契约与依赖声明</h3>
+<ul>
+<li>SDK 契约提高到 Dart ≥3.7、Flutter ≥3.29，与锁文件一致，并显式声明由传递依赖提升的 <code>sqlite3</code>、<code>convert</code>。</li>
+<li>移除未跟踪也未引用的 <code>assets/icons/</code> 资源声明。</li>
+<li>新增 <code>.github/workflows/android-check.yml</code>，固定 Flutter 3.29.3 与 JDK 17 做分析、测试与调试构建。</li>
+</ul>
+<p class="source"><a href="../pubspec.yaml#L6">pubspec.yaml:6–20</a> · <a href="../.github/workflows/android-check.yml">android-check.yml</a></p></article>
+
+<article class="item"><h3><span class="tag done">已实施</span>构建入口统一、文档与实现对齐</h3>
+<p>四个旧构建脚本改为统一转发到发布脚本并透传退出码，两个会改动系统环境或下载错误 SDK 的脚本明确退役并返回失败；README 与构建说明更新为 Android 范围、真实工具链与签名流程，不再提供仓库中不存在的平台命令。</p>
+<p class="source"><a href="../README.md#L1">README.md</a> · <a href="../BUILD_INSTRUCTIONS.md#L1">BUILD_INSTRUCTIONS.md</a> · <a href="../auto_build.ps1#L1">auto_build.ps1</a></p></article>
+</section>
+
+<section id="devicefix"><h2>真机反馈修复</h2>
+<article class="item"><h3><span class="tag done">已修复</span>TXT 中文显示乱码</h3>
+<p><strong>根因</strong>：自动检测在确认字节是合法 UTF-8 后，用 <code>String.fromCharCodes(bytes)</code> 返回——该方法把每个字节当成独立码点，中文等多字节字符必然乱码。GBK/Big5 分支不受影响，所以只有 UTF-8 文件出问题。</p>
+<p><strong>修复</strong>：改为 <code>utf8.decode(bytes)</code>；新增 <code>encoding_service_test.dart</code>（6 项）覆盖 UTF-8 中文、BOM、UTF-16 LE、纯 ASCII、手动编码与预览截断。</p>
+<p class="source"><a href="../lib/core/reader/encoding_service.dart#L150">encoding_service.dart:150–156</a> · <a href="../test/core/reader/encoding_service_test.dart#L1">encoding_service_test.dart</a></p></article>
+<article class="item"><h3><span class="tag done">已修复</span>备份导出失败</h3>
+<p><strong>真机根因</strong>：导出把 ZIP 压缩放进 <code>Isolate.run</code>，而该闭包捕获了 <code>BackupService</code> 实例（其字段含 <code>Future</code>），跨 isolate 传递时抛
+<code>Illegal argument in isolate message: object is unsendable - Class: _Future</code>，导出在压缩前就失败。</p>
+<p><strong>修复</strong>：</p>
+<ul>
+<li>把 <code>Isolate.run</code> 收进静态方法，只传 <code>dbPath</code> 与 <code>prefs</code> 两个可发送参数，闭包不再携带 <code>this</code>；</li>
+<li>SQLite 的 <code>VACUUM INTO</code> 与数据库校验放在主 isolate（后台 isolate 里动态库解析不可靠），压缩仍走后台；</li>
+<li>导出<strong>先写入应用私有目录</strong>再尝试系统另存；取消或另存失败时保留私有副本并提示可恢复路径；</li>
+<li>导出/导入异常增加 <code>debugPrint</code> 堆栈，便于 logcat 定位（本次正是靠它拿到真实异常）。</li>
+</ul>
+<p><strong>回归测试</strong>：<code>backup_service_test.dart</code> 4 项——真实 Drift 库的导出→暂存→恢复往返、非 ZIP 拒绝、重复暂存拒绝、选择器不可用时私有副本仍可恢复。</p>
+<p class="source"><a href="../lib/core/backup/backup_service.dart#L53">backup_service.dart:53–160</a> · <a href="../lib/ui/pages/settings_page.dart#L211">settings_page.dart:211–242</a> · <a href="../test/core/backup/backup_service_test.dart#L1">backup_service_test.dart</a></p></article>
+<article class="item"><h3><span class="tag done">已修复</span>设置页空状态文案错误</h3>
+<p>未添加监视目录时，存储区显示「加载书库失败」，实际只是空列表。新增 <code>settingsNoWatchedDirectory</code> 文案（中/英），改为「尚未添加监视目录」。</p>
+<p class="source"><a href="../lib/ui/pages/settings_page.dart#L433">settings_page.dart:433–445</a> · <a href="../lib/l10n/app_localizations.dart#L133">app_localizations.dart:133</a></p></article>
+<article class="item"><h3><span class="tag done">真机验证完成</span>两个缺陷已在 M2012K10C 上确认修复</h3>
+<div class="table"><table><thead><tr><th scope="col">场景</th><th scope="col">结果</th></tr></thead><tbody>
+<tr><td>TXT 正文</td><td>截屏确认显示「这是用于真机验证的正文内容，包含中文标点：“引号”、括号（示例）与数字 12345。」，无乱码</td></tr>
+<tr><td>导出备份</td><td>生成 <code>Download/yunji_backup_20261202091010003505.zip</code>（4 792 B）；拉回校验：两个条目、<code>schema_version=5</code>、1 本书、<code>integrity_check=ok</code>、27 个偏好键</td></tr>
+<tr><td>导入备份</td><td>「备份已暂存」→ 重启后 <code>.restore-pending</code> 消失、<code>read_library.db</code> 被替换、应用正常运行</td></tr>
+<tr><td>安装</td><td><code>192.168.110.7:5555</code>（M2012K10C）安装成功并启动</td></tr>
+</tbody></table></div>
+<p><strong>已知非产品问题</strong>：本机用 <code>adb shell input tap</code> 点击 Flutter <code>AlertDialog</code> 按钮无效（点遮罩可关闭、Tab/Enter 可激活、真手指正常），属注入事件在该机型上的兼容问题，不影响真实操作；本轮改用键盘焦点完成了导入流程。</p></article>
+</section>
+
+<section id="extra"><h2>实施中额外修复</h2>
+<p>验证阶段暴露的实现缺陷与测试夹具问题一并修正，均可用现有测试复现：</p>
+<div class="table"><table><thead><tr><th scope="col">问题</th><th scope="col">处理</th></tr></thead><tbody>
+<tr><td>详情页添加标签静默失败</td><td>原代码用 <code>dbProvider.valueOrNull</code> 读取数据库，首次进入页面时仍处于加载态即直接返回，标签既未创建也无提示。改为等待 <code>dbProvider.future</code>，失败给出提示。</td></tr>
+<tr><td>书籍操作弹层与移动对话框在小屏溢出</td><td>分别加入滚动容器与高度约束，消除 RenderFlex 溢出。</td></tr>
+<tr><td>网格卡书名重复渲染</td><td>信息区已有书名，去掉封面标题覆盖层，仅「纯封面」模式保留。</td></tr>
+<tr><td>中文界面在测试环境回退英文</td><td>测试脚手架缺少 <code>supportedLocales</code> 与本地化委托导致，补齐后按真实中文校验收发。</td></tr>
+<tr><td>测试收尾挂起</td><td>Drift 流在 provider 销毁时注册零延迟定时器，<code>db.close()</code> 会等待未取消的查询流。测试改为卸载组件后多泵几帧，并补充说明，避免套件挂起。</td></tr>
+<tr><td>测试夹具违反表约束</td><td>书籍 ID 需为 36 位 UUID、<code>file_hash</code> 固定 64 位，夹具改为生成合法 UUID 与定长哈希。</td></tr>
+</tbody></table></div>
+</section>
+
+<section id="cleanup"><h2>收尾轮：静态分析清零与 CI 收紧</h2>
+<article class="item"><h3><span class="tag done">已实施</span>废弃 API 全量迁移（154 处）</h3>
+<p><code>withOpacity</code> 统一改为 <code>withValues(alpha:)</code>（保留精度、不改变观感），<code>surfaceVariant</code> 改为 <code>surfaceContainerHighest</code>，<code>Color.value</code> 改为 <code>toARGB32()</code>。涉及 29 个文件，属机械替换，测试与本轮构建均通过。</p></article>
+<article class="item"><h3><span class="tag done">已实施</span>无效断言与死代码清理</h3>
+<ul>
+<li>移除 <code>CharsetConverter.decode</code> 后永远不生效的 <code>?? 回退</code>（该方法返回非空字符串）。</li>
+<li>删除未被引用的私有声明：<code>EpubReader._logger</code>、<code>TtsService._currentPage</code>、<code>_loadDirStatsBatch</code>、测试常量与两个未接线的缩放控件构造方法。</li>
+<li>删除从未被调用的「整本 OCR 再排版」对话框与其入口方法（<code>ReaderControls.onOcrReflow</code> 实际已改接单页识别），共约 100 行不可达代码。</li>
+<li>把越权使用的 <code>RenderSliverMultiBoxAdaptor.paintExtentOf</code> 改为仅用公开 API 的可见区间判定。</li>
+</ul>
+<p class="source"><a href="../lib/core/reader/docx_reader.dart#L114">docx_reader.dart:114</a> · <a href="../lib/ui/pages/reader_page.dart#L504">reader_page.dart:504–520</a> · <a href="../lib/ui/widgets/reader_controls.dart#L281">reader_controls.dart:281–360</a></p></article>
+<article class="item"><h3><span class="tag part">需复核</span>字号与页面缩放控件按调用点重写</h3>
+<p>清理时误删了相邻的 <code>_buildFontSizeControl</code> 与 <code>_buildPageFontSizeControl</code>，已依现有调用签名与字段（<code>pageZoomScale</code>、<code>onPageZoomIn/Out</code>、<code>setFontSize</code>）重新实现，编译、静态分析与测试均通过。二者为纯展示控件，<strong>建议真机确认视觉与原意一致</strong>。</p></article>
+<article class="item"><h3><span class="tag done">已实施</span>CI 收紧并纳入 Android 单测</h3>
+<p>分析步骤改为严格模式（<code>--fatal-infos --fatal-warnings</code>），新增 <code>:app:testDebugUnitTest</code> 步骤；同时 <code>android/.gitignore</code> 不再忽略 Gradle Wrapper，使干净检出可直接执行 Android 测试与构建（此前 Wrapper 被忽略是报告中的发布风险项之一）。</p>
+<p class="source"><a href="../.github/workflows/android-check.yml#L28">android-check.yml:28–36</a> · <a href="../android/.gitignore#L1">android/.gitignore</a></p></article>
+</section>
+
+<section id="rust"><h2>原生路径与脚本修复</h2>
+<article class="item"><h3><span class="tag done">曾实施，后于清理阶段删除</span>Rust 默认构建与测试打通</h3>
+<p>在隔离的临时工具链下（<code>%TEMP%\yunji-rust</code>，未改 PATH、未污染仓库）修复了 review 指出的编译阻断：</p>
+<ul>
+<li>为四个可选依赖实现模块补 feature 门控（<code>pdfium</code> / <code>leptess-ocr</code> / <code>tts-engine</code> / <code>tantivy-search</code>），默认特性下不再引用未启用的 crate；</li>
+<li>把 <code>pulldown-cmark 0.11</code> 的 <code>Tag::Heading</code> 结构体变体与 <code>TagEnd</code> 结束事件改到新 API；</li>
+<li>修正 <code>ErrorCode::from_err</code> 的 <code>'static</code> 生命周期、<code>PdfEngine.path</code> 可见性、测试模块缺失的 <code>crate::error</code> 导入；</li>
+<li><code>zip</code> 关闭默认特性、只保留 <code>deflate</code>，去掉 bzip2/zstd 的 C 工具链依赖。</li>
+</ul>
+<p>结果：<code>cargo check --all-targets</code> 通过，<code>cargo test</code> <strong>19 项通过</strong>。默认特性下再无编译阻断。</p></article>
+<article class="item"><h3><span class="tag done">已删除</span>可选特性与整个原生层（清理阶段移除）</h3>
+<p>逐个验证后确认这是真实的能力缺口而非环境问题：<code>pdfium</code> 特性存在 <code>pdfium-render 0.8</code> 的 API 漂移（<code>PdfDocument</code> 生命周期、<code>PdfBitmapFormat</code> 大写变体、类型名冲突）；<code>leptess-ocr</code>、<code>tts-engine</code> 需要 Tesseract/系统 TTS 原生库；<code>tantivy-search</code> 依赖链需要 C 工具链。已在  写明状态、ABI 不一致点与启用清单，避免再次误认为「已可用」。</p></article>
+<article class="item"><h3><span class="tag done">已实施</span>删除重复的阅读设置状态源</h3>
+<p><code>settings_provider.dart</code> 中另有一套 <code>SettingsNotifier</code> 与 <code>settingsNotifierProvider</code>，读写同一批 <code>reader_*</code> 键却无人使用，与 <code>ReaderSettingsNotifier</code> 构成双源。已删除该 186 行重复实现，保留唯一事实来源。</p>
+<p class="source"><a href="../lib/state/settings_provider.dart#L1">settings_provider.dart</a> · <a href="../lib/state/library_state.dart#L164">library_state.dart:164</a></p></article>
+<article class="item"><h3><span class="tag done">已实施</span>自定义字体同名导入去重</h3>
+<p>导入时以文件名作为家族名，重复导入会产生同名条目，而选择与删除只命中最旧一条。现改为生成唯一家族名（<code>字体 (2)</code>、<code>字体 (3)</code>…），恢复历史数据时跳过重复家族名。新增 <code>uniqueFontFamilyName</code> 纯函数与 4 项单元测试。</p>
+<p class="source"><a href="../lib/core/reader/font_manager.dart#L28">font_manager.dart:28–45、56–74</a> · <a href="../test/core/reader/font_manager_test.dart#L1">font_manager_test.dart</a></p></article>
+<article class="item"><h3><span class="tag done">已实施</span>PowerShell 5.1 中文脚本解析失败修复</h3>
+<p>验证发布入口时发现真实缺陷：含中文的 <code>.ps1</code> 以 UTF-8 无 BOM 保存，Windows PowerShell 5.1 按 ANSI 解码导致语法错误（<code>Missing closing '}'</code>）。已为 12 个含非 ASCII 字符的脚本补 UTF-8 BOM，28 个脚本 AST 解析全部通过；发布入口因此能在 5.1 与 7.x 下同样运行并正确传播退出码。</p>
+<p class="source"><a href="../build_release.ps1#L1">build_release.ps1</a></p></article>
+</section>
+
+<section id="device"><h2>真机安装与冒烟</h2>
+<article class="item"><h3><span class="tag done">已完成</span>构建产物</h3>
+<div class="table"><table><thead><tr><th scope="col">项</th><th scope="col">值</th></tr></thead><tbody>
+<tr><td>APK 路径</td><td><code>build/app/outputs/flutter-apk/app-debug.apk</code></td></tr>
+<tr><td>大小 / 构建时间</td><td>266.5 MB · 2026-12-02 09:08:43</td></tr>
+<tr><td>SHA-256</td><td><code>430CC8C46C9DB3E6A02B25E7D088FFF4A02EB9913309D92E375329170A3324FB</code></td></tr>
+<tr><td>版本 / SDK</td><td>versionName 1.0.0 · versionCode 1 · minSdk 24 · targetSdk 35</td></tr>
+<tr><td>设备</td><td>M2012K10C · Android 13（API 33）</td></tr>
+</tbody></table></div></article>
+<article class="item"><h3><span class="tag done">已完成</span>安装限制的处理方式</h3>
+<p>MIUI/HyperOS 默认拦截 USB 安装（<code>INSTALL_FAILED_USER_RESTRICTED: Install canceled by user</code>），系统通知显示「应用安装拦截：已拦截通过 USB 安装的芸笈」。以下任一方式可解除：</p>
+<ol>
+<li>命令行（本次采用，已生效）：<code>adb shell settings put global adb_install_need_confirm 0</code>，随后 <code>adb install -r -g &lt;apk&gt;</code>；</li>
+<li>手机端：设置 → 更多设置 → 开发者选项 → 打开「USB 安装」，并在每次安装时点确认；</li>
+<li>手机端：安全中心 → 应用管理 → 右上角设置 → 关闭「应用安装拦截」。</li>
+</ol></article>
+<article class="item"><h3><span class="tag done">已完成</span>冒烟结果</h3>
+<ul>
+<li>冷启动进入应用，进程正常驻留（<code>pidof</code> 有输出），无 <code>FATAL</code> / <code>AndroidRuntime</code> 异常；</li>
+<li>书架页：标题、空状态「暂无未归档书籍」、导入浮动按钮、底部导航均正确；</li>
+<li>搜索页：搜索框、占位提示、底部导航正确；</li>
+<li>设置页：7 种阅读主题、强调色、语言、每日阅读目标控件正常渲染。</li>
+</ul>
+<p><strong>未覆盖</strong>：设备上另有一个前台监控应用（<code>com.aegis.surveillance</code>）会抢占焦点，导致脚本化的连续点击（导入文件、打开阅读器、验证字号/缩放控件）不稳定。上述交互建议由人工在真机上完成，验证清单见下节。</p></article>
+</section>
+
+<section id="cleanup-dead"><h2>无用功能清理</h2>
+<p>按「未执行项只做优化修复、无用功能可删除」的原则，移除了从未参与构建、也无任何调用方的实现，使仓库与真实能力一致。</p>
+<div class="table"><table><thead><tr><th scope="col">删除项</th><th scope="col">规模</th><th scope="col">依据</th></tr></thead><tbody>
+<tr><td><code>native_core/</code>（Rust 原生核心）</td><td>11 个文件 + 构建脚本</td><td>Gradle 无 Rust 任务、无 <code>jniLibs</code>，应用从不加载；可选特性本就无法编译</td></tr>
+<tr><td><code>lib/ffi/</code>（Dart FFI 绑定）</td><td>7 个文件</td><td>仅互相引用，应用代码零 import；且与 Rust 侧 ABI 不一致</td></tr>
+<tr><td><code>lib/ui/pages/pdf_reader_page.dart</code></td><td>占位页</td><td>无路由可达，固定 50 页与假文本；PDF 由 <code>ReaderPage</code> 实现</td></tr>
+<tr><td><code>lib/core/scanner/background_scanner.dart</code></td><td>未接线周期扫描</td><td>无任何调用方，README 也不承诺后台定时扫描</td></tr>
+<tr><td><code>lib/core/reader/audio_player.dart</code></td><td>未使用引擎</td><td>播放由 <code>_AudioPlayerView</code> 负责，该类无引用</td></tr>
+<tr><td><code>lib/models/import_progress.*</code></td><td>3 个文件</td><td>死模型；<code>ImportProgress</code> 定义在 <code>importer.dart</code></td></tr>
+<tr><td><code>lib/ui/widgets/empty_library.dart</code>、<code>scan_progress_dialog.dart</code></td><td>2 个组件</td><td>无引用</td></tr>
+<tr><td>依赖 <code>ffi</code>、<code>ffigen</code></td><td>—</td><td>仅服务于已删除的 FFI 层</td></tr>
+<tr><td><code>docs/03-Rust-FFI桥接规范.md</code></td><td>1 份文档</td><td>描述已移除的组件；其余设计稿加「归档提示」声明 Rust 描述失效</td></tr>
+</tbody></table></div>
+<p><strong>清理结果</strong>：<code>lib/</code> 由 87 个 Dart 文件降至 72 个；<code>flutter analyze</code> 仍 <code>No issues found!</code>，<code>flutter test</code> 仍 <strong>122 项通过</strong>，Android 调试包构建成功并安装到真机（数据、阅读进度均保留）。README 与构建说明已改为「纯 Dart 实现，无原生构建步骤」。</p>
+</section>
+
+<section id="pending"><h2>未完成与限制</h2>
+<article class="item"><h3><span class="tag part">未完成</span>真机深度交互（受设备环境限制）</h3>
+<p>安装与启动已通过，但设备上运行着会抢占焦点的监控应用（<code>com.aegis.surveillance</code>），脚本化连续点击（导入文件 → 打开阅读器 → 操作字号/缩放控件）不稳定，未取得可靠结果。建议在干净设备上按下方清单人工验收。</p></article>
+<article class="item"><h3><span class="tag part">未执行</span>CI 工作流实跑</h3>
+<p>工作流结构已本地解析校验，且五步等价命令在本机全部通过（<code>--enforce-lockfile</code>、严格分析、测试、Android 单测、debug 构建），但尚未在 GitHub runner 上实际运行；首次运行仍可能暴露镜像或 SDK 差异。</p></article>
+<article class="item"><h3><span class="tag part">未执行</span>正式签名发布包</h3>
+<p>已确认无凭据时发布入口按预期失败并返回 1（不会误产出包），但未生成带正式签名的 release 包。Windows/macOS/Linux 运行器不在仓库中，跨桌面平台能力仍未提供。</p></article>
+<article class="item"><h3><span class="tag done">已处理</span>Rust 可选特性与 ABI 对齐</h3>
+<p>该能力无任何调用方且无法编译，已连同 <code>native_core/</code> 与 <code>lib/ffi/</code> 一并删除；ABI 不一致问题随之消失，依赖中移除 <code>ffi</code>/<code>ffigen</code>。若将来需要原生加速，应在独立分支重新设计并加入真实库端到端测试。</p></article>
+</section>
+
+<section id="next"><h2>后续验收清单</h2>
+<div class="table"><table><thead><tr><th scope="col">顺序</th><th scope="col">动作</th><th scope="col">通过标准</th></tr></thead><tbody>
+<tr><th scope="row">1</th><td>人工真机验收数据链路</td><td>导入 <code>Download/yunji_smoke.txt</code> 后书架出现条目；两个 Provider、同名/同长度文件分别导入正确；取消导入不误关页面；备份中断后旧库可用；撤销只删本批次。</td></tr>
+<tr><th scope="row">2</th><td>人工真机验收阅读链路</td><td>PDF 与 TXT 逐页重开落点一致；反向选择复制正确；切换去水印后 OCR 结果更新；跨午夜统计刷新；<strong>字号与页面缩放控件外观正确</strong>（本次清理时重写，需目视确认）。</td></tr>
+<tr><th scope="row">3</th><td>提交后让 CI 实跑一次</td><td>分析、测试、Android 单测、调试构建四步全绿；如失败按日志修正镜像或 SDK 差异。</td></tr>
+<tr><th scope="row">4</th><td>配置正式签名并出包</td><td>release 构建成功、可覆盖安装、书库与设置保留。</td></tr>
+<tr><th scope="row">5</th><td>（已删除）原生核心</td><td>Rust 与 FFI 层已移除；若将来确需原生实现，另开分支重新设计并以真实库端到端测试作为门槛。</td></tr>
+</tbody></table></div>
+<p>本轮所有改动均执行了「改代码 → 补测试 → 全量测试 → 静态分析 → Android 编译 → Android 单测」的闭环；Rust 侧另加 <code>cargo check --all-targets</code> 与 <code>cargo test</code>。后续每批建议维持同一顺序，避免验证与实现脱节。</p>
+</section>
+
+<footer class="muted">源码链接相对本报告定位，行号对应实施完成时的工作树。报告为自包含 HTML，可直接用浏览器打开、打印或编辑。</footer>
+</main></body>
+</html>

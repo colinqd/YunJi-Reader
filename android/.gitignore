@@ -1,8 +1,6 @@
-gradle-wrapper.jar
+# Gradle Wrapper 需纳入版本控制，CI 才能执行 android 单元测试与构建。
 /.gradle
 /captures/
-/gradlew
-/gradlew.bat
 /local.properties
 GeneratedPluginRegistrant.java
 .cxx/

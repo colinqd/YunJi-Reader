@@ -58,7 +58,7 @@ class TocDrawer extends StatelessWidget {
                         child: Text(
                           'No table of contents available',
                           style: theme.textTheme.bodyMedium?.copyWith(
-                            color: theme.colorScheme.onSurface.withOpacity(0.5),
+                            color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                           ),
                           textAlign: TextAlign.center,
                         ),
@@ -94,7 +94,7 @@ class TocDrawer extends StatelessWidget {
               bottom: 10,
             ),
             color: isSelected
-                ? theme.colorScheme.primary.withOpacity(0.08)
+                ? theme.colorScheme.primary.withValues(alpha: 0.08)
                 : Colors.transparent,
             child: Row(
               children: [
@@ -115,7 +115,7 @@ class TocDrawer extends StatelessWidget {
                 Text(
                   item.pageNumber.toString(),
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurface.withOpacity(0.5),
+                    color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                   ),
                 ),
               ],

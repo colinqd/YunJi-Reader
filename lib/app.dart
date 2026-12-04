@@ -1,4 +1,3 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -8,14 +7,14 @@ import 'package:responsive_framework/responsive_framework.dart';
 
 import 'l10n/app_localizations.dart';
 import 'l10n/app_locales.dart';
-import 'models/book.dart';
-import 'state/library_state.dart';
+import 'state/reading_stats_provider.dart';
 import 'ui/pages/book_detail_page.dart';
 import 'ui/pages/bookshelf_page.dart';
 import 'ui/pages/reader_page.dart';
 import 'ui/pages/reader_settings_page.dart';
 import 'ui/pages/search_page.dart';
 import 'ui/pages/settings_page.dart';
+import 'ui/pages/stats_page.dart';
 import 'ui/theme/app_theme.dart';
 import 'state/providers.dart';
 
@@ -67,6 +66,10 @@ GoRouter buildRouter() {
       GoRoute(
         path: '/reader-settings',
         builder: (context, state) => const ReaderSettingsPage(),
+      ),
+      GoRoute(
+        path: '/stats',
+        builder: (context, state) => const StatsPage(),
       ),
       GoRoute(
         path: '/book/:bookId',
@@ -128,7 +131,13 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
         final currentIndex = widget.navigationShell.currentIndex;
         final router = GoRouter.of(context);
 
-        // 1. 优先尝试 pop 当前顶层页面（reader、book detail 等）
+        // 1. 搜索/设置分支 → 直接回到书架，防止 router.canPop() 误判导致退出
+        if (currentIndex != 0) {
+          widget.navigationShell.goBranch(0);
+          return;
+        }
+
+        // 2. 在书架首页，尝试 pop 当前顶层页面（reader、book detail 等）
         if (router.canPop()) {
           router.pop();
           return;
@@ -214,22 +223,22 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
   }
 
   /// 处理左滑手势：
-  /// 1. 若当前有可弹出的页面（reader、book detail 等）→ 弹出返回上一级
-  /// 2. 若当前位于搜索或设置分支 → 回到书架
+  /// 1. 若当前在搜索或设置分支 → 回到书架（不检查 canPop，避免误 pop 整个 Shell 退出程序）
+  /// 2. 若当前有可弹出的页面（reader、book detail 等）→ 弹出返回上一级
   /// 3. 若当前已在书架首页 → 退出应用
   void _handleLeftSwipe() {
     final currentIndex = widget.navigationShell.currentIndex;
     final router = GoRouter.of(context);
 
-    // 1. 优先尝试 pop 当前顶层页面（如 reader、book detail）
-    if (router.canPop()) {
-      router.pop();
+    // 1. 搜索/设置分支 → 直接回到书架，防止 router.canPop() 误判导致退出
+    if (currentIndex != 0) {
+      widget.navigationShell.goBranch(0);
       return;
     }
 
-    // 2. 当前在搜索或设置分支（branch 1/2）→ 切到书架
-    if (currentIndex != 0) {
-      widget.navigationShell.goBranch(0);
+    // 2. 在书架首页，尝试 pop 当前顶层页面（如 reader、book detail）
+    if (router.canPop()) {
+      router.pop();
       return;
     }
 
@@ -252,17 +261,38 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
   }
 }
 
-class App extends ConsumerWidget {
+class App extends ConsumerStatefulWidget {
   final GoRouter router;
 
   const App({super.key, required this.router});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<App> createState() => _AppState();
+}
+
+class _AppState extends ConsumerState<App> {
+  final _messengerKey = GlobalKey<ScaffoldMessengerState>();
+  DateTime? _lastGoalReminder;
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen(dailyGoalProgressProvider, (previous, next) {
+      if (previous?.valueOrNull?.isAchieved != false ||
+          next.asData?.value.isAchieved != true ||
+          !ref.read(dailyReadingGoalProvider).goalReminderEnabled) {
+        return;
+      }
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final messenger = _messengerKey.currentState;
+      if (_lastGoalReminder == today || messenger == null) return;
+      _lastGoalReminder = today;
+      messenger.showSnackBar(const SnackBar(content: Text('已达成今日阅读目标')));
+    });
     final appThemeMode = ref.watch(appThemeModeProvider);
     final accentColor = ref.watch(accentColorProvider);
     final brightness = ref.watch(
-      settingsNotifierProvider.select((s) => s.brightness),
+      readerSettingsProvider.select((s) => s.brightness),
     );
     final locale = ref.watch(localeProvider);
     final l10n = AppLocalizations.of(locale);
@@ -284,7 +314,8 @@ class App extends ConsumerWidget {
         GlobalWidgetsLocalizations.delegate,
         GlobalCupertinoLocalizations.delegate,
       ],
-      routerConfig: router,
+      routerConfig: widget.router,
+      scaffoldMessengerKey: _messengerKey,
       builder: (context, child) {
         // 限制文本缩放因子，避免用户设置大字体导致UI溢出
         final mediaQuery = MediaQuery.of(context);
@@ -309,26 +340,23 @@ class App extends ConsumerWidget {
   }
 
   (ThemeData, ThemeData, ThemeMode) _resolveTheme(AppThemeMode mode, Color accent) {
-    switch (mode) {
-      case AppThemeMode.light:
-        return (
-          AppTheme.light.copyWith(colorScheme: AppTheme.lightColorScheme(accent)),
-          AppTheme.dark.copyWith(colorScheme: AppTheme.darkColorScheme(accent)),
-          ThemeMode.light,
-        );
-      case AppThemeMode.dark:
-        return (
-          AppTheme.dark.copyWith(colorScheme: AppTheme.darkColorScheme(accent)),
-          AppTheme.dark.copyWith(colorScheme: AppTheme.darkColorScheme(accent)),
-          ThemeMode.dark,
-        );
-      case AppThemeMode.sepia:
-        return (
-          AppTheme.sepia.copyWith(colorScheme: AppTheme.lightColorScheme(accent)),
-          AppTheme.dark.copyWith(colorScheme: AppTheme.darkColorScheme(accent)),
-          ThemeMode.light,
-        );
-    }
+    final isDark = AppTheme.isDark(mode);
+    final themeMode = isDark ? ThemeMode.dark : ThemeMode.light;
+    final baseTheme = AppTheme.getTheme(mode);
+    final accentScheme = isDark
+        ? AppTheme.darkColorScheme(accent)
+        : AppTheme.lightColorScheme(accent);
+    final selected = baseTheme.copyWith(
+      colorScheme: baseTheme.colorScheme.copyWith(
+        primary: accentScheme.primary,
+        onPrimary: accentScheme.onPrimary,
+        primaryContainer: accentScheme.primaryContainer,
+        onPrimaryContainer: accentScheme.onPrimaryContainer,
+      ),
+    );
+    return isDark
+        ? (AppTheme.light, selected, themeMode)
+        : (selected, AppTheme.dark, themeMode);
   }
 }
 
@@ -345,7 +373,7 @@ class _BrightnessOverlay extends StatelessWidget {
     return ClipRect(
       child: ColorFiltered(
         colorFilter: ColorFilter.mode(
-          Colors.black.withOpacity(1.0 - brightness),
+          Colors.black.withValues(alpha: 1.0 - brightness),
           BlendMode.srcOver,
         ),
         child: child,

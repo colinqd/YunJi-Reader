@@ -1,11 +1,11 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
+import '../../core/reader/font_manager.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/reader_settings.dart';
 import '../../state/library_state.dart';
-import 'settings_page.dart';
 
 /// 阅读设置页面：仅包含与阅读相关的设置项
 /// 从阅读器菜单进入，回退时返回阅读器
@@ -27,11 +27,13 @@ class ReaderSettingsPage extends ConsumerWidget {
         children: [
           _buildSectionHeader(context, theme, l10n.settingsReader, Icons.auto_stories),
           _buildFontSelector(context, theme, settings, ref),
+          _buildCustomFontsSection(context, theme, settings, ref),
           _buildFontSizeSlider(context, theme, settings, ref),
           _buildLineHeightSlider(context, theme, settings, ref),
           _buildParagraphSpacingSlider(context, theme, settings, ref),
           _buildMarginSetting(context, theme, settings, ref),
           _buildPageModeSelector(context, theme, settings, ref),
+          _buildReaderThemeSelector(context, theme, settings, ref),
           _buildBrightnessSlider(context, theme, settings, ref),
           _buildDisplayToggles(context, theme, settings, ref),
           _buildTtsToggle(context, theme, settings, ref),
@@ -128,6 +130,86 @@ class ReaderSettingsPage extends ConsumerWidget {
       default:
         return l10n.readerFontSystem;
     }
+  }
+
+  Widget _buildCustomFontsSection(
+    BuildContext context,
+    ThemeData theme,
+    ReaderSettings settings,
+    WidgetRef ref,
+  ) {
+    final registeredFonts = FontManager.instance.registeredFonts;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '自定义字体',
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              if (registeredFonts.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    '尚未导入自定义字体',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+                    ),
+                  ),
+                ),
+              ...registeredFonts.map((font) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.text_fields),
+                    title: Text(font.familyName),
+                    subtitle: Text(
+                      '天地玄黄',
+                      style: TextStyle(fontFamily: font.familyName),
+                    ),
+                    trailing: IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: () => ref
+                          .read(readerSettingsProvider.notifier)
+                          .removeCustomFont(font.familyName),
+                    ),
+                    onTap: () => ref
+                        .read(readerSettingsProvider.notifier)
+                        .setFontFamily(font.familyName),
+                  )),
+              const Divider(),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.file_upload),
+                title: const Text('导入字体'),
+                subtitle: const Text('支持 TTF / OTF / TTC 格式'),
+                onTap: () async {
+                  final result = await FilePicker.pickFiles(
+                    type: FileType.custom,
+                    allowedExtensions: ['ttf', 'otf', 'ttc'],
+                  );
+                  if (result == null || result.files.single.path == null) {
+                    return;
+                  }
+                  await ref
+                      .read(readerSettingsProvider.notifier)
+                      .setCustomFont(result.files.single.path!);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('字体导入成功')));
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildFontSizeSlider(
@@ -393,6 +475,164 @@ class ReaderSettingsPage extends ConsumerWidget {
     );
   }
 
+  Widget _buildReaderThemeSelector(
+    BuildContext context,
+    ThemeData theme,
+    ReaderSettings settings,
+    WidgetRef ref,
+  ) {
+    final themes = ReaderTheme.values
+        .where((t) => t != ReaderTheme.custom)
+        .toList();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              '阅读主题',
+              style: theme.textTheme.titleSmall?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: themes.map((t) {
+              final isSelected = settings.readerTheme == t;
+              return GestureDetector(
+                onTap: () => ref
+                    .read(readerSettingsProvider.notifier)
+                    .setReaderTheme(t),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  width: 64,
+                  padding:
+                      const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    color: isSelected
+                        ? theme.colorScheme.primary.withValues(alpha: 0.1)
+                        : Colors.transparent,
+                    border: Border.all(
+                      color: isSelected
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.outline.withValues(alpha: 0.3),
+                      width: isSelected ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: _themeBgColor(t),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                              color: _themeTextColor(t).withValues(alpha: 0.2)),
+                        ),
+                        child: Center(
+                          child: Text(
+                            'Aa',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: _themeTextColor(t),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        _themeLabel(t),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 11,
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.normal,
+                          color: isSelected
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _themeBgColor(ReaderTheme t) {
+    switch (t) {
+      case ReaderTheme.light:
+        return Colors.white;
+      case ReaderTheme.dark:
+        return const Color(0xFF1A1A2E);
+      case ReaderTheme.sepia:
+        return const Color(0xFFF4ECD8);
+      case ReaderTheme.eyeCare:
+        return const Color(0xFFE8F0E0);
+      case ReaderTheme.classic:
+        return const Color(0xFFF5EFD6);
+      case ReaderTheme.ink:
+        return const Color(0xFF1C1C20);
+      case ReaderTheme.warmDark:
+        return const Color(0xFF211A14);
+      case ReaderTheme.custom:
+        return Colors.white;
+    }
+  }
+
+  Color _themeTextColor(ReaderTheme t) {
+    switch (t) {
+      case ReaderTheme.light:
+        return const Color(0xFF1A1A1A);
+      case ReaderTheme.dark:
+        return const Color(0xFFCDD6F4);
+      case ReaderTheme.sepia:
+        return const Color(0xFF5B4636);
+      case ReaderTheme.eyeCare:
+        return const Color(0xFF3A5A3A);
+      case ReaderTheme.classic:
+        return const Color(0xFF3E2C1C);
+      case ReaderTheme.ink:
+        return const Color(0xFFB5C7C9);
+      case ReaderTheme.warmDark:
+        return const Color(0xFFD4C4A8);
+      case ReaderTheme.custom:
+        return const Color(0xFF1A1A1A);
+    }
+  }
+
+  String _themeLabel(ReaderTheme t) {
+    switch (t) {
+      case ReaderTheme.light:
+        return '明亮';
+      case ReaderTheme.dark:
+        return '暗黑';
+      case ReaderTheme.sepia:
+        return '羊皮纸';
+      case ReaderTheme.eyeCare:
+        return '护眼绿';
+      case ReaderTheme.classic:
+        return '古风';
+      case ReaderTheme.ink:
+        return '墨韵';
+      case ReaderTheme.warmDark:
+        return '暖夜';
+      case ReaderTheme.custom:
+        return '自定义';
+    }
+  }
+
   Widget _buildBrightnessSlider(
     BuildContext context,
     ThemeData theme,
@@ -463,6 +703,26 @@ class ReaderSettingsPage extends ConsumerWidget {
               title: Text(l10n.settingsShowBatteryTime),
               value: settings.showBatteryTime,
               onChanged: (_) => ref.read(readerSettingsProvider.notifier).toggleBatteryTime(),
+            ),
+            const Divider(height: 1, indent: 16, endIndent: 16),
+            SwitchListTile(
+              secondary: const Icon(Icons.document_scanner),
+              title: const Text('自动 OCR 当前页'),
+              subtitle: const Text('PDF/图片翻页时自动识别当前页文字，可调字号'),
+              value: settings.autoOcrCurrentPage,
+              onChanged: (v) => ref
+                  .read(readerSettingsProvider.notifier)
+                  .setAutoOcrCurrentPage(v),
+            ),
+            const Divider(height: 1, indent: 16, endIndent: 16),
+            SwitchListTile(
+              secondary: const Icon(Icons.format_color_fill),
+              title: const Text('OCR 去水印'),
+              subtitle: const Text('识别前对页面二值化，去除浅色水印以提升准确率'),
+              value: settings.ocrRemoveWatermark,
+              onChanged: (v) => ref
+                  .read(readerSettingsProvider.notifier)
+                  .setOcrRemoveWatermark(v),
             ),
           ],
         ),
@@ -567,7 +827,7 @@ class _MarginSlider extends StatelessWidget {
         Text(
           label,
           style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurface.withOpacity(0.5),
+            color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
           ),
         ),
         SizedBox(
@@ -620,12 +880,12 @@ class _ModeChip extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(10),
           color: isSelected
-              ? theme.colorScheme.primary.withOpacity(0.1)
-              : theme.colorScheme.surfaceVariant.withOpacity(0.5),
+              ? theme.colorScheme.primary.withValues(alpha: 0.1)
+              : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
           border: Border.all(
             color: isSelected
                 ? theme.colorScheme.primary
-                : theme.colorScheme.outline.withOpacity(0.2),
+                : theme.colorScheme.outline.withValues(alpha: 0.2),
             width: isSelected ? 1.5 : 1,
           ),
         ),
@@ -635,7 +895,7 @@ class _ModeChip extends StatelessWidget {
             Icon(
               icon,
               size: 20,
-              color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withOpacity(0.6),
+              color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withValues(alpha: 0.6),
             ),
             const SizedBox(height: 4),
             Text(
@@ -645,7 +905,7 @@ class _ModeChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: 11,
                 fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withOpacity(0.6),
+                color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onSurface.withValues(alpha: 0.6),
               ),
             ),
           ],

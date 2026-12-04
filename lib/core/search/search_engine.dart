@@ -1,16 +1,9 @@
 import 'dart:async';
-import 'dart:convert' show json;
-import 'dart:ffi';
-import 'dart:io' show Platform;
 import 'dart:math' as math;
 
-import 'package:ffi/ffi.dart';
-import 'package:logging/logging.dart';
+import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 
 import '../database/database.dart';
-import '../../ffi/native_runtime.dart';
-
-final _logger = Logger('SearchEngine');
 
 // ============================================================
 // 公共类型
@@ -99,332 +92,24 @@ abstract class SearchEngine {
 }
 
 // ============================================================
-// Tantivy FFI 绑定设计（编译时 FFI）
-// ============================================================
-//
-// Rust 侧导出 C ABI 函数：
-//
-// ```rust
-// // tantivy_bridge/src/lib.rs
-// use std::ffi::{CStr, CString};
-// use std::os::raw::c_char;
-// use tantivy::{
-//     collector::TopDocs, query::QueryParser, schema::*,
-//     Index, IndexWriter, ReloadPolicy, TantivyDocument, doc,
-// };
-// use jieba_rs::Jieba;
-//
-// static mut INDEX: Option<Index> = None;
-// static mut WRITER: Option<IndexWriter> = None;
-// static mut JIEBA: Option<Jieba> = None;
-//
-// #[no_mangle] pub extern "C" fn tantivy_init(
-//     index_path: *const c_char) -> i32 { ... }
-// #[no_mangle] pub extern "C" fn tantivy_add_document(
-//     doc_id: *const c_char, title: *const c_char,
-//     author: *const c_char, body: *const c_char) -> i32 { ... }
-// #[no_mangle] pub extern "C" fn tantivy_search(
-//     query_str: *const c_char,
-//     result_json: *mut *mut c_char,
-//     result_len: *mut i32) -> i32 { ... }
-// #[no_mangle] pub extern "C" fn tantivy_delete_document(
-//     doc_id: *const c_char) -> i32 { ... }
-// #[no_mangle] pub extern "C" fn tantivy_commit() -> i32 { ... }
-// #[no_mangle] pub extern "C" fn tantivy_free_string(
-//     s: *mut c_char) { ... }
-// ```
-
-typedef _TantivyInitNative = Int32 Function(Pointer<Utf8> indexPath);
-typedef _TantivyInitDart = int Function(Pointer<Utf8> indexPath);
-
-typedef _TantivyAddDocNative = Int32 Function(
-  Pointer<Utf8> docId,
-  Pointer<Utf8> title,
-  Pointer<Utf8> author,
-  Pointer<Utf8> body,
-);
-typedef _TantivyAddDocDart = int Function(
-  Pointer<Utf8> docId,
-  Pointer<Utf8> title,
-  Pointer<Utf8> author,
-  Pointer<Utf8> body,
-);
-
-typedef _TantivySearchNative = Int32 Function(
-  Pointer<Utf8> queryStr,
-  Pointer<Pointer<Utf8>> resultJson,
-  Pointer<Int32> resultLen,
-);
-typedef _TantivySearchDart = int Function(
-  Pointer<Utf8> queryStr,
-  Pointer<Pointer<Utf8>> resultJson,
-  Pointer<Int32> resultLen,
-);
-
-typedef _TantivyDeleteDocNative = Int32 Function(Pointer<Utf8> docId);
-typedef _TantivyDeleteDocDart = int Function(Pointer<Utf8> docId);
-
-typedef _TantivyCommitNative = Int32 Function();
-typedef _TantivyCommitDart = int Function();
-
-typedef _TantivyFreeStringNative = Void Function(Pointer<Utf8> s);
-typedef _TantivyFreeStringDart = void Function(Pointer<Utf8> s);
-
-// ============================================================
-// Tantivy 搜索引擎（FFI 绑定）
-// ============================================================
-
-final class TantivySearchEngine implements SearchEngine {
-  // 保留供引擎重建使用
-  // ignore: unused_field
-  final AppDatabase _db;
-  // ignore: unused_field
-  final String _indexDir;
-
-  bool _isInitialized = false;
-  int _pendingAdds = 0;
-  Timer? _autoCommitTimer;
-  DynamicLibrary? _lib;
-
-  late final _TantivyInitDart? _init;
-  late final _TantivyAddDocDart? _addDoc;
-  late final _TantivySearchDart? _search;
-  late final _TantivyDeleteDocDart? _deleteDoc;
-  late final _TantivyCommitDart? _commit;
-  late final _TantivyFreeStringDart? _freeString;
-
-  TantivySearchEngine(this._db, this._indexDir);
-
-  @override
-  bool get isInitialized => _isInitialized;
-
-  @override
-  Future<void> initialize(String indexPath) async {
-    // 检查原生库是否可用。若不可用则静默跳过（Android 端未编译 native_core）。
-    if (!NativeRuntime.isAvailable) {
-      _logger.info(
-        'Tantivy FFI library not available on this platform; '
-        'search functionality will be disabled.',
-      );
-      _isInitialized = false;
-      return;
-    }
-    try {
-      _lib = _loadLibrary();
-
-      _init = _lib!.lookupFunction<_TantivyInitNative, _TantivyInitDart>(
-        'tantivy_init',
-      );
-      _addDoc = _lib!.lookupFunction<_TantivyAddDocNative, _TantivyAddDocDart>(
-        'tantivy_add_document',
-      );
-      _search = _lib!.lookupFunction<_TantivySearchNative, _TantivySearchDart>(
-        'tantivy_search',
-      );
-      _deleteDoc = _lib!.lookupFunction<
-              _TantivyDeleteDocNative, _TantivyDeleteDocDart>(
-          'tantivy_delete_document');
-      _commit = _lib!.lookupFunction<_TantivyCommitNative, _TantivyCommitDart>(
-        'tantivy_commit',
-      );
-      _freeString = _lib!.lookupFunction<
-              _TantivyFreeStringNative, _TantivyFreeStringDart>(
-          'tantivy_free_string');
-
-      final indexPathPtr = indexPath.toNativeUtf8();
-      final result = _init!(indexPathPtr);
-      calloc.free(indexPathPtr);
-
-      _isInitialized = result == 0;
-      if (_isInitialized) {
-        _logger.info('Tantivy engine initialized at $indexPath');
-        _startAutoCommit();
-      } else {
-        _logger.warning('Tantivy init failed with code $result');
-      }
-    } catch (e) {
-      _logger.severe('Tantivy initialization failed', e);
-      _isInitialized = false;
-    }
-  }
-
-  DynamicLibrary _loadLibrary() {
-    if (Platform.isAndroid) {
-      return DynamicLibrary.open('libtantivy_bridge.so');
-    } else if (Platform.isWindows) {
-      return DynamicLibrary.open('tantivy_bridge.dll');
-    } else if (Platform.isLinux) {
-      return DynamicLibrary.open('libtantivy_bridge.so');
-    } else if (Platform.isMacOS) {
-      return DynamicLibrary.open('libtantivy_bridge.dylib');
-    }
-    throw UnsupportedError('Unsupported platform for Tantivy FFI');
-  }
-
-  @override
-  Future<void> addDocument({
-    required String docId,
-    required String title,
-    required String author,
-    required String body,
-  }) async {
-    if (!_isInitialized || _addDoc == null) return;
-
-    final docIdPtr = docId.toNativeUtf8();
-    final titlePtr = title.toNativeUtf8();
-    final authorPtr = author.toNativeUtf8();
-    final bodyPtr = body.toNativeUtf8();
-
-    try {
-      _addDoc(docIdPtr, titlePtr, authorPtr, bodyPtr);
-      _pendingAdds++;
-
-      if (_pendingAdds >= 5) {
-        await commit();
-      }
-    } catch (e) {
-      _logger.warning('Tantivy addDocument failed: $e');
-    } finally {
-      calloc.free(docIdPtr);
-      calloc.free(titlePtr);
-      calloc.free(authorPtr);
-      calloc.free(bodyPtr);
-    }
-  }
-
-  @override
-  Future<void> addDocuments(List<IndexDocument> docs) async {
-    for (final doc in docs) {
-      await addDocument(
-        docId: doc.docId,
-        title: doc.title,
-        author: doc.author,
-        body: doc.body,
-      );
-    }
-    await commit();
-  }
-
-  @override
-  Future<List<SearchResult>> search(
-    String query, {
-    int limit = 20,
-    int offset = 0,
-  }) async {
-    if (!_isInitialized || _search == null) return [];
-
-    final queryPtr = query.toNativeUtf8();
-    final resultJsonPtr = calloc<Pointer<Utf8>>();
-    final resultLenPtr = calloc<Int32>();
-
-    try {
-      final code = _search(queryPtr, resultJsonPtr, resultLenPtr);
-
-      if (code != 0) {
-        _logger.warning('Tantivy search returned code $code');
-        return [];
-      }
-
-      final jsonLen = resultLenPtr.value;
-      final jsonStr = resultJsonPtr.value.toDartString(length: jsonLen);
-      _freeString?.call(resultJsonPtr.value);
-
-      if (jsonStr.isEmpty) return [];
-
-      final List<dynamic> jsonList = json.decode(jsonStr) as List<dynamic>;
-      return jsonList
-          .map((e) => SearchResult.fromJson(e as Map<String, dynamic>))
-          .skip(offset)
-          .take(limit)
-          .toList();
-    } catch (e) {
-      _logger.warning('Tantivy search error: $e');
-      return [];
-    } finally {
-      calloc.free(queryPtr);
-      calloc.free(resultJsonPtr);
-      calloc.free(resultLenPtr);
-    }
-  }
-
-  @override
-  Future<void> deleteDocument(String docId) async {
-    if (!_isInitialized || _deleteDoc == null) return;
-
-    final ptr = docId.toNativeUtf8();
-    try {
-      _deleteDoc(ptr);
-    } catch (e) {
-      _logger.warning('Tantivy deleteDocument failed: $e');
-    } finally {
-      calloc.free(ptr);
-    }
-  }
-
-  @override
-  Future<void> commit() async {
-    if (!_isInitialized || _commit == null) return;
-
-    try {
-      _commit();
-      _pendingAdds = 0;
-    } catch (e) {
-      _logger.warning('Tantivy commit failed: $e');
-    }
-  }
-
-  @override
-  Future<void> rebuildIndex(List<IndexDocument> allDocs) async {
-    if (!_isInitialized) return;
-
-    // 在 Rust 侧实现：删除旧索引 → 批量写入新文档 → commit
-    for (final doc in allDocs) {
-      await addDocument(
-        docId: doc.docId,
-        title: doc.title,
-        author: doc.author,
-        body: doc.body,
-      );
-    }
-    await commit();
-    _logger.info('Tantivy index rebuilt with ${allDocs.length} documents');
-  }
-
-  void _startAutoCommit() {
-    _autoCommitTimer?.cancel();
-    _autoCommitTimer = Timer.periodic(
-      const Duration(seconds: 10),
-      (_) async {
-        if (_pendingAdds > 0) {
-          await commit();
-        }
-      },
-    );
-  }
-
-  @override
-  Future<void> dispose() async {
-    _autoCommitTimer?.cancel();
-    _autoCommitTimer = null;
-    await commit();
-    _isInitialized = false;
-    _lib = null;
-    _logger.info('Tantivy engine disposed');
-  }
-}
-
-// ============================================================
-// 纯 Dart 回退搜索引擎（当 Tantivy FFI 不可用时）
+// 书籍元数据搜索（标题、作者、简介）
 // ============================================================
 
 final class DartFallbackSearchEngine implements SearchEngine {
   final AppDatabase _db;
 
   bool _isInitialized = false;
+  Future<void>? _initialization;
+  Future<void>? _refresh;
+  StreamSubscription<Set<TableUpdate>>? _bookUpdates;
+  int _revision = 0;
+  int _indexedRevision = -1;
 
-  // 倒排索引
+  // 查询使用同一份数据库快照的索引、阅读时间和展示信息。
+  Map<String, Book> _booksById = {};
   final Map<String, Map<String, int>> _invertedIndex = {};
   final Map<String, _DocInfo> _docStore = {};
+  int _totalDocLength = 0;
 
   DartFallbackSearchEngine(this._db);
 
@@ -432,25 +117,57 @@ final class DartFallbackSearchEngine implements SearchEngine {
   bool get isInitialized => _isInitialized;
 
   @override
-  Future<void> initialize(String indexPath) async {
-    _isInitialized = true;
-    _logger.info('DartFallbackSearchEngine initialized');
+  Future<void> initialize(String indexPath) => _initialization ??= _initialize();
 
-    // 从数据库加载已有书籍建立索引
+  Future<void> _initialize() async {
+    _bookUpdates = _db.tableUpdates(TableUpdateQuery.onTable(_db.books)).listen(
+      (_) => _revision++,
+    );
     try {
-      final books = await _db.getAllBooks();
-      for (final book in books) {
-        await addDocument(
-          docId: book.id,
-          title: book.title,
-          author: book.author ?? '',
-          body: book.description ?? '',
-        );
-      }
-      _logger.info('Loaded ${books.length} books into fallback index');
-    } catch (e) {
-      _logger.warning('Failed to load existing books for index: $e');
+      await _refreshIfNeeded();
+      _isInitialized = true;
+    } catch (_) {
+      await _bookUpdates?.cancel();
+      _bookUpdates = null;
+      _initialization = null;
+      rethrow;
     }
+  }
+
+  Future<void> _refreshIfNeeded() async {
+    // 合并并发查询的刷新；若读取期间又有写入，则重新读取。
+    while (_indexedRevision != _revision) {
+      await (_refresh ??= _loadBooks().whenComplete(() {
+        _refresh = null;
+      }));
+    }
+  }
+
+  Future<void> _loadBooks() async {
+    final revision = _revision;
+    final books = await _db.getAllBooks();
+    if (revision != _revision) return;
+
+    final byId = {for (final book in books) book.id: book};
+    final removed = _docStore.keys.where((id) => !byId.containsKey(id)).toList();
+    for (final id in removed) {
+      _removeDocument(id);
+    }
+    for (final book in books) {
+      _upsertDocument(
+        book.id,
+        book.title,
+        book.author ?? '',
+        book.description ?? '',
+      );
+    }
+    _booksById = byId;
+    _indexedRevision = revision;
+  }
+
+  Future<void> rebuildFromDatabase() async {
+    ++_revision;
+    await _refreshIfNeeded();
   }
 
   @override
@@ -460,39 +177,42 @@ final class DartFallbackSearchEngine implements SearchEngine {
     required String author,
     required String body,
   }) async {
-    final text = '$title $author $body';
-    final tokens = _tokenize(text);
-    final termFreq = <String, int>{};
+    _upsertDocument(docId, title, author, body);
+  }
 
+  void _upsertDocument(String docId, String title, String author, String body) {
+    final old = _docStore[docId];
+    if (old != null &&
+        old.title == title &&
+        old.author == author &&
+        old.body == body) {
+      return;
+    }
+    _removeDocument(docId);
+
+    final tokens = _tokenize('$title $author $body');
+    final termFreq = <String, int>{};
     for (final token in tokens) {
       termFreq[token] = (termFreq[token] ?? 0) + 1;
     }
 
     _docStore[docId] = _DocInfo(
-      docId: docId,
       title: title,
       author: author,
       body: body,
-      termFreq: termFreq,
+      length: tokens.length,
+      terms: termFreq.keys.toList(),
     );
-
+    _totalDocLength += tokens.length;
     for (final entry in termFreq.entries) {
-      _invertedIndex.putIfAbsent(entry.key, () => {});
-      final docMap = _invertedIndex[entry.key]!;
-      docMap[docId] = (docMap[docId] ?? 0) + entry.value;
+      _invertedIndex.putIfAbsent(entry.key, () => {})[docId] = entry.value;
     }
-
   }
 
   @override
   Future<void> addDocuments(List<IndexDocument> docs) async {
     for (final doc in docs) {
-      await addDocument(
-        docId: doc.docId,
-        title: doc.title,
-        author: doc.author,
-        body: doc.body,
-      );
+      _upsertDocument(doc.docId, doc.title, doc.author, doc.body);
     }
   }
 
@@ -507,25 +227,16 @@ final class DartFallbackSearchEngine implements SearchEngine {
     final queryTokens = _tokenize(query);
     if (queryTokens.isEmpty) return [];
 
+    // 等待已提交的数据库变更触发的单次快照刷新。
+    await _refreshIfNeeded();
+    if (!_isInitialized || _docStore.isEmpty) return [];
+
     // BM25 风格评分
     final scores = <String, double>{};
-    final k1 = 1.2;
-    final b = 0.75;
+    const k1 = 1.2;
+    const b = 0.75;
     final totalDocs = _docStore.length.toDouble();
-
-    // 计算平均文档长度
-    double avgDocLen = 0;
-    if (_docStore.isNotEmpty) {
-      int totalLen = 0;
-      for (final doc in _docStore.values) {
-        int len = 0;
-        for (final v in doc.termFreq.values) {
-          len += v;
-        }
-        totalLen += len;
-      }
-      avgDocLen = totalLen / _docStore.length;
-    }
+    final avgDocLen = _totalDocLength / totalDocs;
 
     for (final token in queryTokens) {
       final postingList = _invertedIndex[token];
@@ -540,12 +251,7 @@ final class DartFallbackSearchEngine implements SearchEngine {
         final doc = _docStore[docId];
         if (doc == null) continue;
 
-        int docLen = 0;
-        for (final v in doc.termFreq.values) {
-          docLen += v;
-        }
-
-        final docLenNorm = docLen.toDouble() / (avgDocLen > 0 ? avgDocLen : 1.0);
+        final docLenNorm = doc.length / avgDocLen;
         final bm25Score = idf * (tf * (k1 + 1)) / (tf + k1 * (1 - b + b * docLenNorm));
 
         scores[docId] = (scores[docId] ?? 0.0) + bm25Score;
@@ -553,52 +259,47 @@ final class DartFallbackSearchEngine implements SearchEngine {
     }
 
     // 按最近阅读时间排序（作为次要排序因子）
-    final timeSorted = scores.keys.toList();
-    try {
-      for (final docId in timeSorted) {
-        final book = await _db.getBookById(docId);
-        if (book?.lastReadAt != null) {
-          final recency = book!.lastReadAt!
-              .millisecondsSinceEpoch
-              .toDouble() /
-              1000000000000.0;
-          scores[docId] = (scores[docId] ?? 0.0) + recency * 0.01;
-        }
-      }
-    } catch (_) {}
+    scores.updateAll((docId, score) {
+      final lastRead = _booksById[docId]?.lastReadAt;
+      if (lastRead == null) return score;
+      return score + lastRead.millisecondsSinceEpoch / 1000000000000.0 * 0.01;
+    });
 
     final sorted = scores.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+      ..sort((a, b) {
+        final byScore = b.value.compareTo(a.value);
+        return byScore != 0 ? byScore : a.key.compareTo(b.key);
+      });
 
-    final results = <SearchResult>[];
-    for (final entry in sorted.skip(offset).take(limit)) {
-      final info = _docStore[entry.key];
-      if (info != null) {
-        Book? book;
-        try {
-          book = await _db.getBookById(entry.key);
-        } catch (_) {}
-        results.add(SearchResult(
-          bookId: entry.key,
-          score: entry.value,
-          title: info.title,
-          author: info.author,
-          snippet: _generateSnippet(info.body, query),
-          coverPath: book?.coverPath,
-          pageCount: book?.pageCount,
-          format: book?.format.name,
-        ));
-      }
-    }
-
-    return results;
+    return sorted.skip(offset).take(limit).map((entry) {
+      final info = _docStore[entry.key]!;
+      final book = _booksById[entry.key];
+      return SearchResult(
+        bookId: entry.key,
+        score: entry.value,
+        title: info.title,
+        author: info.author,
+        snippet: _generateSnippet(info.body, query),
+        coverPath: book?.coverPath,
+        pageCount: book?.pageCount,
+        format: book?.format.name,
+      );
+    }).toList();
   }
 
   @override
   Future<void> deleteDocument(String docId) async {
-    _docStore.remove(docId);
-    for (final posting in _invertedIndex.values) {
+    _removeDocument(docId);
+  }
+
+  void _removeDocument(String docId) {
+    final info = _docStore.remove(docId);
+    if (info == null) return;
+    _totalDocLength -= info.length;
+    for (final term in info.terms) {
+      final posting = _invertedIndex[term]!;
       posting.remove(docId);
+      if (posting.isEmpty) _invertedIndex.remove(term);
     }
   }
 
@@ -607,27 +308,27 @@ final class DartFallbackSearchEngine implements SearchEngine {
 
   @override
   Future<void> rebuildIndex(List<IndexDocument> allDocs) async {
-    _invertedIndex.clear();
-    _docStore.clear();
-
-    for (final doc in allDocs) {
-      await addDocument(
-        docId: doc.docId,
-        title: doc.title,
-        author: doc.author,
-        body: doc.body,
-      );
-    }
-
-    _logger.info('Fallback index rebuilt with ${allDocs.length} documents');
+    _clearIndex();
+    await addDocuments(allDocs);
   }
 
   @override
   Future<void> dispose() async {
+    await _initialization;
+    _isInitialized = false;
+    await _bookUpdates?.cancel();
+    await _refresh;
+    _bookUpdates = null;
+    _initialization = null;
+    _indexedRevision = -1;
+    _booksById = {};
+    _clearIndex();
+  }
+
+  void _clearIndex() {
     _invertedIndex.clear();
     _docStore.clear();
-    _isInitialized = false;
-    _logger.info('DartFallbackSearchEngine disposed');
+    _totalDocLength = 0;
   }
 
   // ============================================================
@@ -720,17 +421,17 @@ final class DartFallbackSearchEngine implements SearchEngine {
 // ============================================================
 
 final class _DocInfo {
-  final String docId;
   final String title;
   final String author;
   final String body;
-  final Map<String, int> termFreq;
+  final int length;
+  final List<String> terms;
 
   const _DocInfo({
-    required this.docId,
     required this.title,
     required this.author,
     required this.body,
-    required this.termFreq,
+    required this.length,
+    required this.terms,
   });
 }

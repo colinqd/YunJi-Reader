@@ -94,36 +94,20 @@ class Directories extends Table {
   Set<Column> get primaryKey => {id};
 }
 
-class Bookshelves extends Table {
-  TextColumn get id => text().withLength(min: 36, max: 36).clientDefault(() => uuid.v4())();
-  TextColumn get name => text().withLength(min: 1, max: 200)();
-  TextColumn get directoryId => text().withLength(min: 36, max: 36).nullable()();
-  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
-  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
-  TextColumn get description => text().nullable()();
-  TextColumn get iconColor => text().withLength(max: 9).nullable()();
-
-  @override
-  Set<Column> get primaryKey => {id};
-
-  @override
-  List<String> get customConstraints => [
-        'FOREIGN KEY(directory_id) REFERENCES directories(id) ON DELETE SET NULL',
-      ];
-}
-
-class BookshelfBooks extends Table {
-  TextColumn get bookshelfId => text().withLength(min: 36, max: 36)();
+/// 目录-书籍关联表（替代旧的 Bookshelves + BookshelfBooks 两层结构）
+/// 书籍直接关联到目录，无需经过 bookshelf 中间层
+class DirectoryBooks extends Table {
+  TextColumn get directoryId => text().withLength(min: 36, max: 36)();
   TextColumn get bookId => text().withLength(min: 36, max: 36)();
   IntColumn get sortOrder => integer().withDefault(const Constant(0))();
   DateTimeColumn get addedAt => dateTime().withDefault(currentDateAndTime)();
 
   @override
-  Set<Column> get primaryKey => {bookshelfId, bookId};
+  Set<Column> get primaryKey => {directoryId, bookId};
 
   @override
   List<String> get customConstraints => [
-        'FOREIGN KEY(bookshelf_id) REFERENCES bookshelves(id) ON DELETE CASCADE',
+        'FOREIGN KEY(directory_id) REFERENCES directories(id) ON DELETE CASCADE',
         'FOREIGN KEY(book_id) REFERENCES books(id) ON DELETE CASCADE',
       ];
 }
@@ -186,6 +170,25 @@ class Highlights extends Table {
   TextColumn get note => text().nullable()();
   TextColumn get color => text().withLength(max: 9).withDefault(const Constant('#FFEB3B'))();
   DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {id};
+
+  @override
+  List<String> get customConstraints => [
+        'FOREIGN KEY(book_id) REFERENCES books(id) ON DELETE CASCADE',
+      ];
+}
+
+class ReadingSessions extends Table {
+  TextColumn get id => text().withLength(min: 36, max: 36).clientDefault(() => uuid.v4())();
+  TextColumn get bookId => text().withLength(min: 36, max: 36)();
+  DateTimeColumn get startedAt => dateTime()();
+  DateTimeColumn get endedAt => dateTime().nullable()();
+  IntColumn get durationSeconds => integer().withDefault(const Constant(0))();
+  IntColumn get pagesRead => integer().withDefault(const Constant(0))();
+  IntColumn get startPage => integer().nullable()();
+  IntColumn get endPage => integer().nullable()();
 
   @override
   Set<Column> get primaryKey => {id};

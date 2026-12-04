@@ -1,16 +1,19 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:logging/logging.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/library_service.dart';
 import '../core/database/database.dart';
 import '../core/platform/platform_path.dart';
+import '../core/reader/font_manager.dart';
 import '../core/search/search_engine.dart' as search_engine;
 import '../core/importer/importer.dart' as importer;
 import '../models/book.dart';
 import '../models/reader_settings.dart';
-import 'settings_state.dart'; // 导入持久化设置 provider
+
+final _logger = Logger('LibraryState');
 
 final libraryServiceProvider = AsyncNotifierProvider<LibraryServiceNotifier, LibraryService?>(
   () => LibraryServiceNotifier(),
@@ -61,11 +64,11 @@ class LibraryServiceNotifier extends AsyncNotifier<LibraryService?> {
     return await future.timeout(timeout);
   }
 
-  Future<Book?> importBook(String filePath, {String? bookshelfId, List<String>? tags}) async {
+  Future<Book?> importBook(String filePath, {String? directoryId, List<String>? tags, String? fileUri}) async {
     // 始终通过 future 取值，避免 state 处于 loading 时被绕过
     final service = await future;
     if (service == null) return null;
-    final book = await service.importBook(filePath, bookshelfId: bookshelfId, tags: tags);
+    final book = await service.importBook(filePath, directoryId: directoryId, tags: tags, fileUri: fileUri);
     ref.invalidate(allBooksProvider);
     ref.invalidate(recentBooksProvider);
     return book;
@@ -73,7 +76,7 @@ class LibraryServiceNotifier extends AsyncNotifier<LibraryService?> {
 
   Future<importer.BatchImportResult> importDirectory(
     String directoryPath, {
-    String? bookshelfId,
+    String? directoryId,
     int concurrency = 4,
     importer.ImportProgressCallback? onProgress,
     importer.CancelToken? cancelToken,
@@ -84,7 +87,7 @@ class LibraryServiceNotifier extends AsyncNotifier<LibraryService?> {
     }
     final result = await service.importDirectory(
       directoryPath,
-      bookshelfId: bookshelfId,
+      directoryId: directoryId,
       concurrency: concurrency,
       onProgress: onProgress,
       cancelToken: cancelToken,
@@ -95,7 +98,7 @@ class LibraryServiceNotifier extends AsyncNotifier<LibraryService?> {
   }
 
   Future<importer.BatchImportResult> autoImport({
-    String? bookshelfId,
+    String? directoryId,
     importer.ImportProgressCallback? onProgress,
     importer.CancelToken? cancelToken,
   }) async {
@@ -103,7 +106,7 @@ class LibraryServiceNotifier extends AsyncNotifier<LibraryService?> {
     if (service == null) {
       return const importer.BatchImportResult(total: 0, succeeded: 0, failed: 0, duplicates: 0);
     }
-    final result = await service.autoImport(bookshelfId: bookshelfId, onProgress: onProgress, cancelToken: cancelToken);
+    final result = await service.autoImport(directoryId: directoryId, onProgress: onProgress, cancelToken: cancelToken);
     ref.invalidate(allBooksProvider);
     ref.invalidate(recentBooksProvider);
     return result;
@@ -163,13 +166,27 @@ final readerSettingsProvider = StateNotifierProvider<ReaderSettingsNotifier, Rea
 );
 
 class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
-  ReaderSettingsNotifier() : super(const ReaderSettings()) {
-    _loadSettings();
+  ReaderSettingsNotifier({SharedPreferences? preferences})
+      : super(const ReaderSettings()) {
+    if (preferences == null) {
+      _loadSettings();
+    } else {
+      _applySettings(preferences);
+    }
   }
+
+  bool _hasLocalChanges = false;
+  Future<void> _pendingSave = Future<void>.value();
 
   Future<void> _loadSettings() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (mounted && !_hasLocalChanges) _applySettings(prefs);
+    } catch (_) {}
+  }
+
+  void _applySettings(SharedPreferences prefs) {
+    try {
       final fontFamily = prefs.getString('reader_font_family') ?? 'SystemDefault';
       final fontSize = prefs.getDouble('reader_font_size') ?? 16.0;
       final lineHeight = prefs.getDouble('reader_line_height') ?? 1.6;
@@ -184,11 +201,17 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
       final themeModeIndex = prefs.getInt('reader_theme_mode') ?? 0;
       final brightness = prefs.getDouble('reader_brightness') ?? 1.0;
       final zoomLevel = prefs.getDouble('reader_zoom_level') ?? 1.0;
+      final pageZoomLevel = prefs.getDouble('reader_page_zoom_level') ?? 1.0;
       final showProgressBar = prefs.getBool('reader_show_progress_bar') ?? true;
       final showBatteryTime = prefs.getBool('reader_show_battery_time') ?? true;
       final enableTts = prefs.getBool('reader_enable_tts') ?? false;
       final enableAutoScroll = prefs.getBool('reader_enable_auto_scroll') ?? false;
       final autoScrollSpeed = prefs.getDouble('reader_auto_scroll_speed') ?? 50.0;
+      final autoOcrCurrentPage = prefs.getBool('reader_auto_ocr_current_page') ?? false;
+      final ocrRemoveWatermark = prefs.getBool('reader_ocr_remove_watermark') ?? false;
+      final smartCenter = prefs.getBool('reader_smart_center') ?? true;
+      final customFontPath = prefs.getString('reader_custom_font_path');
+      final customFontFamily = prefs.getString('reader_custom_font_family');
 
       state = ReaderSettings(
         fontFamily: fontFamily,
@@ -208,38 +231,57 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
             themeModeIndex.clamp(0, ReaderThemeMode.values.length - 1)],
         brightness: brightness,
         zoomLevel: zoomLevel.clamp(0.5, 3.0),
+        pageZoomLevel: pageZoomLevel.clamp(0.5, 5.0),
         showProgressBar: showProgressBar,
         showBatteryTime: showBatteryTime,
         enableTts: enableTts,
         enableAutoScroll: enableAutoScroll,
         autoScrollSpeed: autoScrollSpeed,
+        autoOcrCurrentPage: autoOcrCurrentPage,
+        ocrRemoveWatermark: ocrRemoveWatermark,
+        smartCenter: smartCenter,
+        customFontPath: customFontPath,
+        customFontFamily: customFontFamily,
       );
     } catch (_) {}
   }
 
-  Future<void> _saveSettings() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('reader_font_family', state.fontFamily);
-      await prefs.setDouble('reader_font_size', state.fontSize);
-      await prefs.setDouble('reader_line_height', state.lineHeight);
-      await prefs.setDouble('reader_paragraph_spacing', state.paragraphSpacing);
-      await prefs.setDouble('reader_margin_top', state.marginTop);
-      await prefs.setDouble('reader_margin_bottom', state.marginBottom);
-      await prefs.setDouble('reader_margin_left', state.marginLeft);
-      await prefs.setDouble('reader_margin_right', state.marginRight);
-      await prefs.setInt('reader_page_mode', state.pageMode.index);
-      await prefs.setInt('reader_page_turn_mode', state.pageTurnMode.index);
-      await prefs.setInt('reader_reader_theme', state.readerTheme.index);
-      await prefs.setInt('reader_theme_mode', state.themeMode.index);
-      await prefs.setDouble('reader_brightness', state.brightness);
-      await prefs.setDouble('reader_zoom_level', state.zoomLevel);
-      await prefs.setBool('reader_show_progress_bar', state.showProgressBar);
-      await prefs.setBool('reader_show_battery_time', state.showBatteryTime);
-      await prefs.setBool('reader_enable_tts', state.enableTts);
-      await prefs.setBool('reader_enable_auto_scroll', state.enableAutoScroll);
-      await prefs.setDouble('reader_auto_scroll_speed', state.autoScrollSpeed);
-    } catch (_) {}
+  Future<void> _saveSettings() {
+    _hasLocalChanges = true;
+    final settings = state;
+    _pendingSave = _pendingSave.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('reader_font_family', settings.fontFamily);
+        await prefs.setDouble('reader_font_size', settings.fontSize);
+        await prefs.setDouble('reader_line_height', settings.lineHeight);
+        await prefs.setDouble('reader_paragraph_spacing', settings.paragraphSpacing);
+        await prefs.setDouble('reader_margin_top', settings.marginTop);
+        await prefs.setDouble('reader_margin_bottom', settings.marginBottom);
+        await prefs.setDouble('reader_margin_left', settings.marginLeft);
+        await prefs.setDouble('reader_margin_right', settings.marginRight);
+        await prefs.setInt('reader_page_mode', settings.pageMode.index);
+        await prefs.setInt('reader_page_turn_mode', settings.pageTurnMode.index);
+        await prefs.setInt('reader_reader_theme', settings.readerTheme.index);
+        await prefs.setInt('reader_theme_mode', settings.themeMode.index);
+        await prefs.setDouble('reader_brightness', settings.brightness);
+        await prefs.setDouble('reader_zoom_level', settings.zoomLevel);
+        await prefs.setDouble('reader_page_zoom_level', settings.pageZoomLevel);
+        await prefs.setBool('reader_show_progress_bar', settings.showProgressBar);
+        await prefs.setBool('reader_show_battery_time', settings.showBatteryTime);
+        await prefs.setBool('reader_enable_tts', settings.enableTts);
+        await prefs.setBool('reader_enable_auto_scroll', settings.enableAutoScroll);
+        await prefs.setDouble('reader_auto_scroll_speed', settings.autoScrollSpeed);
+        await prefs.setBool('reader_auto_ocr_current_page', settings.autoOcrCurrentPage);
+        await prefs.setBool('reader_ocr_remove_watermark', settings.ocrRemoveWatermark);
+        await prefs.setBool('reader_smart_center', settings.smartCenter);
+        await prefs.setString('reader_custom_font_path', settings.customFontPath ?? '');
+        await prefs.setString('reader_custom_font_family', settings.customFontFamily ?? '');
+      } catch (error, stackTrace) {
+        _logger.warning('Failed to save reader settings', error, stackTrace);
+      }
+    });
+    return _pendingSave;
   }
 
   void updateSettings(ReaderSettings settings) {
@@ -272,8 +314,39 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
     _saveSettings();
   }
 
+  /// 导入并设置自定义字体
+  Future<void> setCustomFont(String fontFilePath) async {
+    final info = await FontManager.instance.importFont(fontFilePath);
+    if (info == null) return;
+    state = state.copyWith(
+      customFontPath: info.filePath,
+      customFontFamily: info.familyName,
+    );
+    _saveSettings();
+  }
+
+  /// 清除自定义字体设置(不删除文件)
+  void clearCustomFont() {
+    state = state.copyWith(clearCustomFont: true);
+    _saveSettings();
+  }
+
+  /// 删除自定义字体文件并清除设置
+  Future<void> removeCustomFont(String familyName) async {
+    await FontManager.instance.deleteFont(familyName);
+    if (state.customFontFamily == familyName) {
+      state = state.copyWith(clearCustomFont: true);
+      _saveSettings();
+    }
+  }
+
   void setZoomLevel(double level) {
     state = state.copyWith(zoomLevel: level.clamp(0.5, 3.0));
+    _saveSettings();
+  }
+
+  void setPageZoomLevel(double level) {
+    state = state.copyWith(pageZoomLevel: level.clamp(0.5, 5.0));
     _saveSettings();
   }
 
@@ -299,6 +372,21 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
 
   void setAutoScrollSpeed(double speed) {
     state = state.copyWith(autoScrollSpeed: speed.clamp(10.0, 200.0));
+    _saveSettings();
+  }
+
+  void setAutoOcrCurrentPage(bool enabled) {
+    state = state.copyWith(autoOcrCurrentPage: enabled);
+    _saveSettings();
+  }
+
+  void setOcrRemoveWatermark(bool enabled) {
+    state = state.copyWith(ocrRemoveWatermark: enabled);
+    _saveSettings();
+  }
+
+  void toggleSmartCenter() {
+    state = state.copyWith(smartCenter: !state.smartCenter);
     _saveSettings();
   }
 
@@ -333,13 +421,14 @@ class SelectedBooksNotifier extends StateNotifier<Set<String>> {
   void clearSelection() {
     state = {};
   }
-}
 
-final bookshelfProvider = FutureProvider<List<Bookshelve>>((ref) async {
-  final service = ref.watch(libraryServiceProvider).valueOrNull;
-  if (service == null) return [];
-  return service.getBookshelves();
-});
+  /// 从选择集合中移除指定书籍（不触发 toggle 加入）
+  void removeFromSelection(String bookId) {
+    if (state.contains(bookId)) {
+      state = {...state}..remove(bookId);
+    }
+  }
+}
 
 final bookmarksProvider = FutureProvider.family<List<Bookmark>, String>((ref, bookId) async {
   final service = ref.watch(libraryServiceProvider).valueOrNull;
@@ -353,42 +442,49 @@ final highlightsProvider = FutureProvider.family<List<Highlight>, String>((ref, 
   return service.getHighlights(bookId);
 });
 
-final searchResultsProvider = StateNotifierProvider<SearchNotifier, AsyncValue<List<search_engine.SearchResult>>>(
-  (ref) => SearchNotifier(ref),
-);
+final searchResultsProvider = StateNotifierProvider.autoDispose<SearchNotifier,
+    AsyncValue<List<search_engine.SearchResult>>>((ref) {
+  return SearchNotifier((query) async {
+    final service = await ref.read(libraryServiceProvider.future);
+    return service == null ? [] : await service.search(query);
+  });
+});
 
-class SearchNotifier extends StateNotifier<AsyncValue<List<search_engine.SearchResult>>> {
-  final Ref _ref;
+class SearchNotifier
+    extends StateNotifier<AsyncValue<List<search_engine.SearchResult>>> {
+  final Future<List<search_engine.SearchResult>> Function(String) _search;
   Timer? _debounceTimer;
+  int _requestId = 0;
 
-  SearchNotifier(this._ref) : super(const AsyncData([]));
+  SearchNotifier(this._search) : super(const AsyncData([]));
 
   void search(String query) {
+    final requestId = ++_requestId;
     _debounceTimer?.cancel();
-    if (query.trim().isEmpty) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
       state = const AsyncData([]);
       return;
     }
-    _debounceTimer = Timer(const Duration(milliseconds: 300), () => _performSearch(query));
+    _debounceTimer = Timer(
+      const Duration(milliseconds: 300),
+      () => _performSearch(trimmed, requestId),
+    );
+    state = const AsyncLoading();
   }
 
-  Future<void> _performSearch(String query) async {
-    state = const AsyncLoading();
+  Future<void> _performSearch(String query, int requestId) async {
     try {
-      final service = _ref.read(libraryServiceProvider).valueOrNull;
-      if (service == null) {
-        state = const AsyncData([]);
-        return;
-      }
-      final results = await service.search(query);
-      state = AsyncData(results);
+      final results = await _search(query);
+      if (mounted && requestId == _requestId) state = AsyncData(results);
     } catch (e, st) {
-      state = AsyncError(e, st);
+      if (mounted && requestId == _requestId) state = AsyncError(e, st);
     }
   }
 
   @override
   void dispose() {
+    ++_requestId;
     _debounceTimer?.cancel();
     super.dispose();
   }
@@ -403,45 +499,11 @@ final watchedDirectoriesProvider = FutureProvider<List<WatchedDirectory>>((ref) 
 });
 
 // ============================================================
-// 书架分类
+// 目录浏览（统一文件管理器风格）
 // ============================================================
 
-final currentBookshelfIdProvider = StateProvider<String?>((ref) => null);
-
-final bookshelfBooksProvider = FutureProvider.family<List<BookUiModel>, String?>((ref, bookshelfId) async {
-  try {
-    final db = await ref.watch(dbProvider.future);
-    if (bookshelfId == null) {
-      final books = await db.getAllBooks();
-      return books.map((b) => BookUiModel.fromTable(b)).toList();
-    }
-    final books = await db.getBooksInBookshelf(bookshelfId);
-    return books.map((b) => BookUiModel.fromTable(b)).toList();
-  } catch (e) {
-    return [];
-  }
-});
-
-final bookshelfListProvider = FutureProvider<List<Bookshelve>>((ref) async {
-  final service = ref.watch(libraryServiceProvider).valueOrNull;
-  if (service == null) return [];
-  final shelves = await service.getBookshelves();
-  if (shelves.isEmpty) {
-    final shelf = await service.createBookshelf('默认');
-    return [shelf];
-  }
-  return shelves;
-});
-
-// ============================================================
-// 目录层级浏览状态
-// ============================================================
-
-/// 当前浏览的目录ID（null = 根层级）
-final currentDirectoryIdProvider = StateProvider<String?>((ref) => null);
-
-/// 目录面包屑导航栈：从根到当前目录的路径
-final directoryBreadcrumbProvider = StateProvider<List<BreadcrumbItem>>((ref) => []);
+/// 当前浏览的目录 ID（null = 根目录级别，显示根目录列表 + 未分类书籍）
+final browsingDirectoryProvider = StateProvider<String?>((ref) => null);
 
 /// 根目录列表
 final rootDirectoriesProvider = StreamProvider<List<Directory>>((ref) async* {
@@ -473,39 +535,12 @@ final directoryByIdProvider = StreamProvider.family<Directory?, String>((ref, id
   }
 });
 
-/// 目录下的书架列表（实时流）
-final directoryBookshelvesProvider = StreamProvider.family<List<Bookshelve>, String>((ref, directoryId) async* {
-  try {
-    final db = await ref.watch(dbProvider.future);
-    yield* db.watchBookshelvesByDirectory(directoryId);
-  } catch (e) {
-    yield [];
-  }
-});
-
-/// 书架中的书籍数量
-final bookshelfBookCountProvider = FutureProvider.family<int, String>((ref, shelfId) async {
-  try {
-    final db = await ref.watch(dbProvider.future);
-    final books = await db.getBooksInBookshelf(shelfId);
-    return books.length;
-  } catch (_) {
-    return 0;
-  }
-});
-
-/// 目录下的所有书籍（实时流：通过 directory→bookshelves→books 链路获取）
+/// 目录下的所有书籍（实时流：单条 SQL JOIN，消除 N+1 查询）
 final directoryBooksProvider = StreamProvider.family<List<BookUiModel>, String>((ref, directoryId) async* {
   try {
     final db = await ref.watch(dbProvider.future);
-    final shelvesStream = db.watchBookshelvesByDirectory(directoryId);
-    await for (final shelves in shelvesStream) {
-      final allBooks = <BookUiModel>[];
-      for (final shelf in shelves) {
-        final books = await db.getBooksInBookshelf(shelf.id);
-        allBooks.addAll(books.map((b) => BookUiModel.fromTable(b)));
-      }
-      yield allBooks;
+    await for (final books in db.watchBooksInDirectory(directoryId)) {
+      yield books.map((b) => BookUiModel.fromTable(b)).toList();
     }
   } catch (e) {
     yield [];
@@ -528,30 +563,7 @@ final allBooksProvider = StreamProvider<List<BookUiModel>>((ref) async* {
 final classifiedBookIdsProvider = StreamProvider<Set<String>>((ref) async* {
   try {
     final db = await ref.watch(dbProvider.future);
-    // 初次计算
-    final allDirs = await _collectAllDirectories(db);
-    final initial = <String>{};
-    for (final dir in allDirs) {
-      final shelves = await db.getBookshelvesByDirectory(dir.id);
-      for (final shelf in shelves) {
-        final books = await db.getBooksInBookshelf(shelf.id);
-        initial.addAll(books.map((b) => b.id));
-      }
-    }
-    yield initial;
-    // 监听所有书籍变化，触发重新计算
-    await for (final _ in db.watchAllBooks()) {
-      final allDirs2 = await _collectAllDirectories(db);
-      final newIds = <String>{};
-      for (final dir in allDirs2) {
-        final shelves = await db.getBookshelvesByDirectory(dir.id);
-        for (final shelf in shelves) {
-          final books = await db.getBooksInBookshelf(shelf.id);
-          newIds.addAll(books.map((b) => b.id));
-        }
-      }
-      yield newIds;
-    }
+    yield* db.watchClassifiedBookIds();
   } catch (e) {
     yield <String>{};
   }
@@ -561,53 +573,13 @@ final classifiedBookIdsProvider = StreamProvider<Set<String>>((ref) async* {
 final unclassifiedBooksProvider = StreamProvider<List<BookUiModel>>((ref) async* {
   try {
     final db = await ref.watch(dbProvider.future);
-    await for (final books in db.watchAllBooks()) {
-      // 重新计算已分类 ID
-      final allDirs = await _collectAllDirectories(db);
-      final classifiedIds = <String>{};
-      for (final dir in allDirs) {
-        final shelves = await db.getBookshelvesByDirectory(dir.id);
-        for (final shelf in shelves) {
-          final shelfBooks = await db.getBooksInBookshelf(shelf.id);
-          classifiedIds.addAll(shelfBooks.map((b) => b.id));
-        }
-      }
-      yield books
-          .where((b) => !classifiedIds.contains(b.id))
-          .map((b) => BookUiModel.fromTable(b))
-          .toList();
+    await for (final books in db.watchUnclassifiedBooks()) {
+      yield books.map((b) => BookUiModel.fromTable(b)).toList();
     }
   } catch (e) {
     yield [];
   }
 });
-
-/// 递归收集所有目录
-Future<List<Directory>> _collectAllDirectories(AppDatabase db) async {
-  final roots = await db.getRootDirectories();
-  final all = <Directory>[...roots];
-  await _collectSubDirs(db, all, roots);
-  return all;
-}
-
-Future<void> _collectSubDirs(AppDatabase db, List<Directory> collected, List<Directory> parents) async {
-  for (final parent in parents) {
-    final children = await db.getChildDirectories(parent.id);
-    collected.addAll(children);
-    if (children.isNotEmpty) {
-      await _collectSubDirs(db, collected, children);
-    }
-  }
-}
-
-/// 未分类书籍（不在任何目录下的书籍） - 已在上面定义为 StreamProvider
-// （已移到上方，实时流版本）
-
-class BreadcrumbItem {
-  final String id;
-  final String name;
-  const BreadcrumbItem({required this.id, required this.name});
-}
 
 // 兼容 SharedPreferences 的异步实例获取
 class SharedPreferencesAsync {

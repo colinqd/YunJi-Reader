@@ -34,7 +34,7 @@ void main() {
 
     test('double newline splits into multiple paragraphs', () {
       final svc = OcrReflowService(recognize: _dummyRecognize);
-      final text = '第一段内容\n\n第二段内容\n\n第三段内容';
+      const text = '第一段内容\n\n第二段内容\n\n第三段内容';
       final result = svc.splitIntoParagraphsPublic(text);
       expect(result.length, 3);
       expect(result.map((p) => p.text).toList(),
@@ -60,7 +60,7 @@ void main() {
   group('OcrReflowService - cache encode/decode roundtrip', () {
     test('encode then decode preserves all fields', () {
       final svc = OcrReflowService(recognize: _dummyRecognize);
-      final original = ReaderBook(
+      const original = ReaderBook(
         bookId: 'book-123',
         title: '测试书名',
         author: '测试作者',
@@ -127,10 +127,10 @@ void main() {
         author: 'a',
         format: BookFormat.pdf,
         chapters: [
-          ReaderChapter(
+          const ReaderChapter(
             id: 'c1',
             title: '第一章',
-            paragraphs: const [ReaderParagraph(text: '内容')],
+            paragraphs: [ReaderParagraph(text: '内容')],
           )
         ],
         toc: const [],
@@ -149,7 +149,7 @@ void main() {
   });
 }
 
-({String text, double confidence}) _dummyRecognize(
-    Uint8List pixels, int width, int height) {
+Future<({String text, double confidence})> _dummyRecognize(
+    Uint8List pixels, int width, int height) async {
   return (text: '', confidence: 0.0);
 }

@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/book.dart' show BookFormat;
+
 // ============================================================
 // 书架布局模式
 // ============================================================
@@ -79,7 +81,7 @@ class DensityNotifier extends StateNotifier<BookshelfDensity> {
 // 书架分组模式
 // ============================================================
 
-enum BookshelfGroupMode { none, byFormat, byImportTime }
+enum BookshelfGroupMode { none, byFormat, byImportTime, byAuthor, byFavorite }
 
 final bookshelfGroupProvider = StateNotifierProvider<GroupModeNotifier, BookshelfGroupMode>(
   (ref) => GroupModeNotifier(),
@@ -101,6 +103,43 @@ class GroupModeNotifier extends StateNotifier<BookshelfGroupMode> {
   }
 
   Future<void> set(BookshelfGroupMode value) async {
+    state = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_key, value.index);
+    } catch (_) {}
+  }
+}
+
+// ============================================================
+// 书架排序字段
+// ============================================================
+
+/// 排序字段：title(书名) / author(作者) / addedAt(添加时间) / fileSize(文件大小)
+enum BookshelfSortField { title, author, addedAt, fileSize }
+
+final bookshelfSortFieldProvider =
+    StateNotifierProvider<SortFieldNotifier, BookshelfSortField>(
+  (ref) => SortFieldNotifier(),
+);
+
+class SortFieldNotifier extends StateNotifier<BookshelfSortField> {
+  static const _key = 'bookshelf_sort_field';
+
+  SortFieldNotifier() : super(BookshelfSortField.title) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getInt(_key) ?? 0;
+      state = BookshelfSortField.values[
+          index.clamp(0, BookshelfSortField.values.length - 1)];
+    } catch (_) {}
+  }
+
+  Future<void> set(BookshelfSortField value) async {
     state = value;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -144,7 +183,80 @@ class SortOrderNotifier extends StateNotifier<bool> {
     state = value;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_key, value);
+      await prefs.setBool(_key, state);
+    } catch (_) {}
+  }
+}
+
+// ============================================================
+// 书架筛选
+// ============================================================
+
+/// 阅读状态筛选
+enum ReadingStatusFilter { all, unread, reading, finished }
+
+/// 格式筛选：null = 全部格式
+final bookshelfFilterFormatProvider =
+    StateNotifierProvider<FilterFormatNotifier, BookFormat?>(
+  (ref) => FilterFormatNotifier(),
+);
+
+class FilterFormatNotifier extends StateNotifier<BookFormat?> {
+  static const _key = 'bookshelf_filter_format';
+
+  FilterFormatNotifier() : super(null) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getInt(_key);
+      if (index == null || index < 0) {
+        state = null;
+      } else {
+        state = BookFormat
+            .values[index.clamp(0, BookFormat.values.length - 1)];
+      }
+    } catch (_) {}
+  }
+
+  Future<void> set(BookFormat? value) async {
+    state = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_key, value?.index ?? -1);
+    } catch (_) {}
+  }
+}
+
+/// 阅读状态筛选
+final bookshelfFilterReadingStatusProvider =
+    StateNotifierProvider<FilterReadingStatusNotifier, ReadingStatusFilter>(
+  (ref) => FilterReadingStatusNotifier(),
+);
+
+class FilterReadingStatusNotifier extends StateNotifier<ReadingStatusFilter> {
+  static const _key = 'bookshelf_filter_reading_status';
+
+  FilterReadingStatusNotifier() : super(ReadingStatusFilter.all) {
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getInt(_key) ?? 0;
+      state = ReadingStatusFilter.values[
+          index.clamp(0, ReadingStatusFilter.values.length - 1)];
+    } catch (_) {}
+  }
+
+  Future<void> set(ReadingStatusFilter value) async {
+    state = value;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(_key, value.index);
     } catch (_) {}
   }
 }

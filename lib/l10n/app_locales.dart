@@ -1,4 +1,5 @@
 /// 应用支持的 locale 列表。
+library;
 import 'dart:ui';
 
 class AppLocales {

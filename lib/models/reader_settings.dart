@@ -1,6 +1,6 @@
 enum PageMode { scroll, slide, simulation }
 enum PageTurnMode { curl, slide, none }
-enum ReaderTheme { light, dark, sepia, custom }
+enum ReaderTheme { light, dark, sepia, eyeCare, classic, ink, warmDark, custom }
 enum ReaderThemeMode { light, dark, sepia }
 enum FontFamily { systemDefault, sourceHanSerif, sourceHanSans }
 
@@ -19,12 +19,20 @@ class ReaderSettings {
   final ReaderThemeMode themeMode;
   final double brightness;
   final double zoomLevel;
+  final double pageZoomLevel;
   final bool showProgressBar;
   final bool showBatteryTime;
   final bool enableTts;
   final bool enableAutoScroll;
   final double autoScrollSpeed;
+  final bool autoOcrCurrentPage;
+  /// OCR 识别前去水印（二值化预处理，移除浅色水印以提升识别准确率）
+  final bool ocrRemoveWatermark;
+  /// 智能居中：根据字号自动计算最佳文本宽度并水平居中
+  final bool smartCenter;
   final String? customCss;
+  final String? customFontPath;
+  final String? customFontFamily;
 
   const ReaderSettings({
     this.fontFamily = 'SystemDefault',
@@ -41,12 +49,18 @@ class ReaderSettings {
     this.themeMode = ReaderThemeMode.light,
     this.brightness = 1.0,
     this.zoomLevel = 1.0,
+    this.pageZoomLevel = 1.0,
     this.showProgressBar = true,
     this.showBatteryTime = true,
     this.enableTts = false,
     this.enableAutoScroll = false,
     this.autoScrollSpeed = 50.0,
+    this.autoOcrCurrentPage = false,
+    this.ocrRemoveWatermark = false,
+    this.smartCenter = true,
     this.customCss,
+    this.customFontPath,
+    this.customFontFamily,
   });
 
   ReaderSettings copyWith({
@@ -64,12 +78,20 @@ class ReaderSettings {
     ReaderThemeMode? themeMode,
     double? brightness,
     double? zoomLevel,
+    double? pageZoomLevel,
     bool? showProgressBar,
     bool? showBatteryTime,
     bool? enableTts,
     bool? enableAutoScroll,
     double? autoScrollSpeed,
+    bool? autoOcrCurrentPage,
+    bool? ocrRemoveWatermark,
+    bool? smartCenter,
     String? customCss,
+    String? customFontPath,
+    String? customFontFamily,
+    bool clearCustomFont = false,
+    bool clearCustomCss = false,
   }) {
     return ReaderSettings(
       fontFamily: fontFamily ?? this.fontFamily,
@@ -86,16 +108,25 @@ class ReaderSettings {
       themeMode: themeMode ?? this.themeMode,
       brightness: brightness ?? this.brightness,
       zoomLevel: zoomLevel ?? this.zoomLevel,
+      pageZoomLevel: pageZoomLevel ?? this.pageZoomLevel,
       showProgressBar: showProgressBar ?? this.showProgressBar,
       showBatteryTime: showBatteryTime ?? this.showBatteryTime,
       enableTts: enableTts ?? this.enableTts,
       enableAutoScroll: enableAutoScroll ?? this.enableAutoScroll,
       autoScrollSpeed: autoScrollSpeed ?? this.autoScrollSpeed,
-      customCss: customCss ?? this.customCss,
+      autoOcrCurrentPage: autoOcrCurrentPage ?? this.autoOcrCurrentPage,
+      ocrRemoveWatermark: ocrRemoveWatermark ?? this.ocrRemoveWatermark,
+      smartCenter: smartCenter ?? this.smartCenter,
+      customCss: clearCustomCss ? null : (customCss ?? this.customCss),
+      customFontPath: clearCustomFont ? null : (customFontPath ?? this.customFontPath),
+      customFontFamily: clearCustomFont ? null : (customFontFamily ?? this.customFontFamily),
     );
   }
 
   String get effectiveFontFamily {
+    if (customFontFamily != null && customFontFamily!.isNotEmpty) {
+      return customFontFamily!;
+    }
     switch (fontFamily) {
       case 'SourceHanSerif':
         return 'Source Han Serif SC, serif';
@@ -112,6 +143,9 @@ class ReaderSettings {
 
   /// 缩放后实际渲染的段落间距
   double get effectiveParagraphSpacing => paragraphSpacing * zoomLevel;
+
+  /// PDF/图片整页缩放后的有效比例
+  double get effectivePageZoom => pageZoomLevel.clamp(0.5, 5.0);
 
   Map<String, String> toCssVariables() {
     return {

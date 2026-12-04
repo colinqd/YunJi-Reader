@@ -1,4 +1,3 @@
-import 'dart:ui';
 
 import 'package:flutter/widgets.dart';
 
@@ -110,6 +109,10 @@ abstract class AppLocalizations {
   String get settingsThemeLight;
   String get settingsThemeDark;
   String get settingsThemeSepia;
+  String get settingsThemeEyeCare;
+  String get settingsThemeClassic;
+  String get settingsThemeInk;
+  String get settingsThemeWarmDark;
   String get settingsAccentColor;
   String get settingsReader;
   String get settingsFontSize;
@@ -128,6 +131,7 @@ abstract class AppLocalizations {
   String get settingsAbout;
   String get settingsVersion;
   String get settingsStorage;
+  String get settingsNoWatchedDirectory;
   String get settingsClearCache;
   String get settingsClearCacheConfirm;
   String get settingsLanguage;
@@ -160,8 +164,8 @@ abstract class AppLocalizations {
   String get errorPermissionDenied;
 
   static AppLocalizations of(Locale locale) {
-    if (locale.languageCode == 'en') return EnLocalizations();
-    return ZhLocalizations();
+    if (locale.languageCode == 'en') return const EnLocalizations();
+    return const ZhLocalizations();
   }
 }
 
@@ -257,17 +261,17 @@ class ZhLocalizations implements AppLocalizations {
   @override
   String get shelfDefault => '默认';
   @override
-  String get shelfNew => '新建分类';
+  String get shelfNew => '新建目录';
   @override
-  String get shelfNewHint => '输入分类名称';
+  String get shelfNewHint => '输入目录名称';
   @override
   String get shelfCreate => '创建';
   @override
-  String get shelfManage => '管理分类';
+  String get shelfManage => '管理目录';
   @override
   String get shelfDelete => '删除';
   @override
-  String get shelfDeleteConfirm => '确定要删除此分类？分类中的书籍不会被删除。';
+  String get shelfDeleteConfirm => '确定要删除此目录？目录中的书籍不会被删除。';
 
   @override
   String get readerTocTitle => '目录';
@@ -362,6 +366,14 @@ class ZhLocalizations implements AppLocalizations {
   @override
   String get settingsThemeSepia => '护眼（米色）';
   @override
+  String get settingsThemeEyeCare => '护眼绿';
+  @override
+  String get settingsThemeClassic => '古风';
+  @override
+  String get settingsThemeInk => '墨韵';
+  @override
+  String get settingsThemeWarmDark => '暖夜';
+  @override
   String get settingsAccentColor => '强调色';
   @override
   String get settingsReader => '阅读器';
@@ -397,6 +409,8 @@ class ZhLocalizations implements AppLocalizations {
   String get settingsVersion => '版本';
   @override
   String get settingsStorage => '存储';
+  @override
+  String get settingsNoWatchedDirectory => '尚未添加监视目录';
   @override
   String get settingsClearCache => '清除缓存';
   @override
@@ -451,6 +465,7 @@ class ZhLocalizations implements AppLocalizations {
 }
 
 /// 占位：保留 ARG 占位符以便其他语言版本引用。
+// ignore: constant_identifier_names
 const String ARG = '\$ARG';
 
 /// 简易 i18n 字符串格式化扩展。

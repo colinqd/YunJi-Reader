@@ -19,7 +19,7 @@ final ThemeData sepiaThemeData = ThemeData(
   ),
   cardTheme: CardTheme(
     elevation: 1,
-    shadowColor: const Color(0xFF5B4636).withOpacity(0.1),
+    shadowColor: const Color(0xFF5B4636).withValues(alpha: 0.1),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     clipBehavior: Clip.antiAlias,
     color: const Color(0xFFFDF8ED),
@@ -81,7 +81,7 @@ final ThemeData sepiaThemeData = ThemeData(
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     side: BorderSide.none,
     backgroundColor: const Color(0xFFE8DCC8),
-    selectedColor: const Color(0xFF8B6914).withOpacity(0.15),
+    selectedColor: const Color(0xFF8B6914).withValues(alpha: 0.15),
     labelStyle: const TextStyle(fontSize: 13),
   ),
   progressIndicatorTheme: const ProgressIndicatorThemeData(

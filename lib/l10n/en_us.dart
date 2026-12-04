@@ -92,17 +92,17 @@ class EnLocalizations implements AppLocalizations {
   @override
   String get shelfDefault => 'Default';
   @override
-  String get shelfNew => 'New Shelf';
+  String get shelfNew => 'New Directory';
   @override
-  String get shelfNewHint => 'Enter shelf name';
+  String get shelfNewHint => 'Enter directory name';
   @override
   String get shelfCreate => 'Create';
   @override
-  String get shelfManage => 'Manage Shelves';
+  String get shelfManage => 'Manage Directories';
   @override
   String get shelfDelete => 'Delete';
   @override
-  String get shelfDeleteConfirm => 'Delete this shelf? Books in it will not be deleted.';
+  String get shelfDeleteConfirm => 'Delete this directory? Books in it will not be deleted.';
 
   @override
   String get readerTocTitle => 'Table of Contents';
@@ -197,6 +197,14 @@ class EnLocalizations implements AppLocalizations {
   @override
   String get settingsThemeSepia => 'Sepia (eye-care)';
   @override
+  String get settingsThemeEyeCare => 'Green (eye-care)';
+  @override
+  String get settingsThemeClassic => 'Classic';
+  @override
+  String get settingsThemeInk => 'Ink';
+  @override
+  String get settingsThemeWarmDark => 'Warm Night';
+  @override
   String get settingsAccentColor => 'Accent color';
   @override
   String get settingsReader => 'Reader';
@@ -232,6 +240,8 @@ class EnLocalizations implements AppLocalizations {
   String get settingsVersion => 'Version';
   @override
   String get settingsStorage => 'Storage';
+  @override
+  String get settingsNoWatchedDirectory => 'No watched directories yet';
   @override
   String get settingsClearCache => 'Clear cache';
   @override

@@ -53,7 +53,9 @@ class OcrPageResult {
 ///
 /// 不直接依赖 OcrEngine FFI，而是接受一个 [OcrRecognizeFn] 函数，
 /// 这样便于在测试中注入模拟实现。
-typedef OcrRecognizeFn = ({String text, double confidence}) Function(
+///
+/// 异步签名：适配 ML Kit 等异步 OCR 后端。
+typedef OcrRecognizeFn = Future<({String text, double confidence})> Function(
     Uint8List pixels, int width, int height);
 
 class OcrReflowService {
@@ -84,6 +86,7 @@ class OcrReflowService {
     required String filePath,
     required String bookId,
     required BookFormat format,
+    bool removeWatermark = false,
     void Function(ReaderBook)? onComplete,
   }) async* {
     if (format != BookFormat.pdf && format != BookFormat.image) {
@@ -121,12 +124,12 @@ class OcrReflowService {
       try {
         RgbaBitmap? rgba;
         if (format == BookFormat.pdf) {
-          rgba = await PdfTextExtractor.renderPageRgba(
-            filePath,
-            page,
-            width: 1080,
-          );
-        }
+        rgba = await PdfTextExtractor.renderPageRgba(
+          filePath,
+          page,
+          width: 1568,
+        );
+      }
         ImageRgba? imageRgba;
         if (format == BookFormat.image) {
           imageRgba = await ImageReader.readRgba(filePath);
@@ -137,7 +140,10 @@ class OcrReflowService {
           pageResults.add(OcrPageResult(
               pageIndex: page, text: '', confidence: 0.0));
         } else {
-          final result = _recognize(pixels, width, height);
+          final processed = removeWatermark
+              ? _binarizeForOcr(pixels, width, height)
+              : pixels;
+          final result = await _recognize(processed, width, height);
           pageResults.add(OcrPageResult(
             pageIndex: page,
             text: result.text,
@@ -182,6 +188,57 @@ class OcrReflowService {
     return result;
   }
 
+  /// 识别单页内容（不构建完整 ReaderBook，仅返回章节内容）
+  Future<ReaderChapter?> recognizeSinglePage({
+    required String filePath,
+    required BookFormat format,
+    required int pageNumber,
+    bool removeWatermark = false,
+  }) async {
+    if (format != BookFormat.pdf && format != BookFormat.image) return null;
+
+    try {
+      RgbaBitmap? rgba;
+      ImageRgba? imageRgba;
+
+      if (format == BookFormat.pdf) {
+        rgba = await PdfTextExtractor.renderPageRgba(
+          filePath,
+          pageNumber,
+          width: 1568,
+        );
+      } else {
+        imageRgba = await ImageReader.readRgba(filePath);
+      }
+
+      final (pixels, width, height) = _normalizeBitmap(rgba, imageRgba);
+      if (pixels == null || width == 0 || height == 0) return null;
+
+      final processed = removeWatermark
+          ? _binarizeForOcr(pixels, width, height)
+          : pixels;
+      final result = await _recognize(processed, width, height);
+      if (result.text.isEmpty) return null;
+
+      // 将文本按段落拆分
+      final paragraphs = result.text
+          .split(RegExp(r'\n\s*\n'))
+          .where((p) => p.trim().isNotEmpty)
+          .map((p) => ReaderParagraph(text: p.trim(), style: ParagraphStyle.body))
+          .toList();
+
+      if (paragraphs.isEmpty) return null;
+
+      return ReaderChapter(
+        id: 'ocr_page_$pageNumber',
+        title: '第 $pageNumber 页',
+        paragraphs: paragraphs,
+      );
+    } catch (e) {
+      return null;
+    }
+  }
+
   // --- 内部辅助 ---
 
   (Uint8List? pixels, int width, int height) _normalizeBitmap(
@@ -195,6 +252,113 @@ class OcrReflowService {
       return (imgRgba.pixels, imgRgba.width, imgRgba.height);
     }
     return (null, 0, 0);
+  }
+
+  /// 去水印预处理：对比度拉伸 + Otsu 自适应阈值二值化。
+  ///
+  /// 流程：
+  /// 1. 灰度化
+  /// 2. 对比度拉伸（percentile stretching）：把灰度分布的 2%/98% 分位点
+  ///    映射到 0/255，增强浅色文字与背景的对比度，显著提升 OCR 识别率
+  /// 3. Otsu 自适应阈值二值化：浅色水印转白，仅保留深色正文为黑
+  ///
+  /// 输入/输出均为 RGBA（每像素 4 字节，stride = width * 4）。
+  Uint8List _binarizeForOcr(Uint8List rgba, int width, int height) {
+    final n = width * height;
+    if (n <= 0) return rgba;
+
+    // 1. 灰度化
+    final gray = Uint8List(n);
+    for (int i = 0; i < n; i++) {
+      final base = i * 4;
+      final a = rgba[base + 3];
+      if (a == 0) {
+        gray[i] = 255;
+        continue;
+      }
+      final r = rgba[base];
+      final g = rgba[base + 1];
+      final b = rgba[base + 2];
+      gray[i] = (0.299 * r + 0.587 * g + 0.114 * b).round().clamp(0, 255);
+    }
+
+    // 2. 对比度拉伸：找到 2% 与 98% 分位点，线性映射到 [0, 255]
+    final hist = List<int>.filled(256, 0);
+    for (int i = 0; i < n; i++) {
+      hist[gray[i]]++;
+    }
+    final total = n;
+    final lowCut = (total * 0.02).toInt();
+    final highCut = (total * 0.98).toInt();
+    int lowVal = 0;
+    int highVal = 255;
+    int acc = 0;
+    for (int t = 0; t < 256; t++) {
+      acc += hist[t];
+      if (acc >= lowCut) {
+        lowVal = t;
+        break;
+      }
+    }
+    acc = 0;
+    for (int t = 0; t < 256; t++) {
+      acc += hist[t];
+      if (acc >= highCut) {
+        highVal = t;
+        break;
+      }
+    }
+    // 防止分位点重合
+    if (highVal <= lowVal) {
+      highVal = (lowVal + 1).clamp(1, 255);
+    }
+    final range = highVal - lowVal;
+    for (int i = 0; i < n; i++) {
+      final v = ((gray[i] - lowVal) * 255 / range).round().clamp(0, 255);
+      gray[i] = v;
+    }
+
+    // 3. 重新计算直方图并 Otsu 求阈值
+    hist.fillRange(0, 256, 0);
+    for (int i = 0; i < n; i++) {
+      hist[gray[i]]++;
+    }
+    double sum = 0;
+    for (int i = 0; i < 256; i++) {
+      sum += i * hist[i];
+    }
+    double sumB = 0;
+    int wB = 0;
+    double maxVar = -1;
+    int threshold = 160;
+    for (int t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB == 0) continue;
+      final wF = n - wB;
+      if (wF == 0) break;
+      sumB += t * hist[t];
+      final mB = sumB / wB;
+      final mF = (sum - sumB) / wF;
+      final between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > maxVar) {
+        maxVar = between;
+        threshold = t;
+      }
+    }
+
+    final effectiveThreshold = threshold.clamp(40, 220);
+
+    // 4. 二值化输出
+    final out = Uint8List(rgba.length);
+    for (int i = 0; i < n; i++) {
+      final v = gray[i] < effectiveThreshold ? 0 : 255;
+      final base = i * 4;
+      out[base] = v;
+      out[base + 1] = v;
+      out[base + 2] = v;
+      out[base + 3] = 255;
+    }
+    return out;
   }
 
   ReaderBook _buildReaderBook({

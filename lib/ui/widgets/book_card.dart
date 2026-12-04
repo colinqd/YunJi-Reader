@@ -47,11 +47,11 @@ class BookCard extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
           color: isSelected
-              ? theme.colorScheme.primary.withOpacity(0.08)
+              ? theme.colorScheme.primary.withValues(alpha: 0.08)
               : theme.cardColor,
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(isSelected ? 0.08 : 0.06),
+              color: Colors.black.withValues(alpha: isSelected ? 0.08 : 0.06),
               blurRadius: isSelected ? 12 : 8,
               offset: const Offset(0, 2),
             ),
@@ -66,9 +66,8 @@ class BookCard extends StatelessWidget {
               child: Stack(
                 children: [
                   _buildCover(theme),
-                  // 封面底部标题覆盖层（半透明深色底 + 标题）
-                  _buildCoverTitleOverlay(theme, alignBottom: true),
-                  // 进度条 overlay（封面底部，置于标题之上）
+                  // 信息区已显示书名，网格卡不再重复绘制封面标题覆盖层。
+                  // 进度条 overlay（封面底部）
                   _buildCoverProgressOverlay(theme),
                   // 格式标签（右下角）
                   _buildFormatBadge(theme),
@@ -101,7 +100,7 @@ class BookCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withOpacity(0.5),
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                       fontSize: 12,
                     ),
                   ),
@@ -128,7 +127,7 @@ class BookCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(isSelected ? 0.12 : 0.08),
+              color: Colors.black.withValues(alpha: isSelected ? 0.12 : 0.08),
               blurRadius: isSelected ? 12 : 8,
               offset: const Offset(0, 3),
             ),
@@ -145,6 +144,8 @@ class BookCard extends StatelessWidget {
                   children: [
                     _buildCover(theme),
                     _buildCoverTitleOverlay(theme, alignBottom: true),
+                    // 格式标签（右下角）
+                    _buildFormatBadge(theme),
                   ],
                 ),
               ),
@@ -155,7 +156,7 @@ class BookCard extends StatelessWidget {
                 child: Container(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(12),
-                    color: theme.colorScheme.primary.withOpacity(0.15),
+                    color: theme.colorScheme.primary.withValues(alpha: 0.15),
                     border: Border.all(
                       color: theme.colorScheme.primary,
                       width: 2.5,
@@ -171,42 +172,41 @@ class BookCard extends StatelessWidget {
   }
 
   // ============================================================
-  // 列表卡片
+  // 列表卡片（紧凑布局：40×56 封面 + 单行信息 + 进度条 + 右箭头）
   // ============================================================
 
   Widget _buildListCard(BuildContext context, ThemeData theme) {
     return GestureDetector(
       onTap: onTap,
       onLongPress: onLongPress,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        padding: const EdgeInsets.all(12),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           color: isSelected
-              ? theme.colorScheme.primary.withOpacity(0.08)
-              : theme.cardColor,
+              ? theme.colorScheme.primary.withValues(alpha: 0.08)
+              : Colors.transparent,
         ),
         child: Row(
           children: [
-            // 封面缩略图
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: SizedBox(
-                width: 60,
-                height: 84,
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    _buildCover(theme),
-                    _buildCoverTitleOverlay(theme),
-                  ],
+            // 40×56 封面缩略图 + 格式徽章
+            Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: SizedBox(
+                    width: 40,
+                    height: 56,
+                    child: _buildCover(theme),
+                  ),
                 ),
-              ),
+                // 紧凑格式徽章（右下角）
+                _buildCompactFormatBadge(theme),
+              ],
             ),
-            const SizedBox(width: 14),
-            // 信息区
+            const SizedBox(width: 12),
+            // 信息区：标题 + 作者（紧凑两行）
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,55 +216,46 @@ class BookCard extends StatelessWidget {
                     book.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleSmall?.copyWith(
+                    style: theme.textTheme.bodyMedium?.copyWith(
                       fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      height: 1.2,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 2),
                   Text(
                     book.author,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withOpacity(0.5),
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
                       fontSize: 12,
+                      height: 1.2,
                     ),
                   ),
                   const SizedBox(height: 6),
-                  // 进度条
+                  // 紧凑进度条
                   _buildListProgressBar(theme),
-                  const SizedBox(height: 4),
-                  // 额外信息行
-                  Row(
-                    children: [
-                      _buildInfoChip(theme, book.formatDisplayName, Icons.book_outlined),
-                      const SizedBox(width: 10),
-                      if (book.pageCount != null)
-                        _buildInfoChip(theme, '${book.pageCount}页', Icons.menu_open_outlined),
-                      const SizedBox(width: 10),
-                      if (book.lastReadAt != null)
-                        _buildInfoChip(theme, _formatLastRead(book.lastReadAt!), Icons.access_time),
-                    ],
-                  ),
                 ],
               ),
             ),
-            // 右侧操作区
+            const SizedBox(width: 8),
+            // 右侧：选中标记或右箭头
             if (isSelected)
               Container(
-                width: 24,
-                height: 24,
+                width: 20,
+                height: 20,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: theme.colorScheme.primary,
                 ),
-                child: const Icon(Icons.check, size: 16, color: Colors.white),
+                child: const Icon(Icons.check, size: 14, color: Colors.white),
               )
             else
               Icon(
                 Icons.chevron_right,
                 size: 20,
-                color: theme.colorScheme.onSurface.withOpacity(0.25),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.25),
               ),
           ],
         ),
@@ -278,21 +269,19 @@ class BookCard extends StatelessWidget {
 
   Widget _buildCover(ThemeData theme) {
     if (book.coverPath != null && book.coverPath!.isNotEmpty) {
-      final file = File(book.coverPath!);
-      if (file.existsSync()) {
-        return Image.file(
-          file,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => _buildFallbackCover(theme),
-        );
-      }
+      return Image.file(
+        File(book.coverPath!),
+        fit: BoxFit.cover,
+        cacheWidth: 240, // 限制解码分辨率，避免完整分辨率图片占满内存
+        errorBuilder: (_, __, ___) => _buildFallbackCover(theme),
+      );
     }
     return _buildFallbackCover(theme);
   }
 
   Widget _buildFallbackCover(ThemeData theme) {
     return Container(
-      color: theme.colorScheme.surfaceVariant,
+      color: theme.colorScheme.surfaceContainerHighest,
       child: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -300,13 +289,13 @@ class BookCard extends StatelessWidget {
             Icon(
               _formatIcon,
               size: 28,
-              color: theme.colorScheme.onSurface.withOpacity(0.3),
+              color: theme.colorScheme.onSurface.withValues(alpha: 0.3),
             ),
             const SizedBox(height: 4),
             Text(
               book.formatDisplayName,
               style: theme.textTheme.labelSmall?.copyWith(
-                color: theme.colorScheme.onSurface.withOpacity(0.4),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 9,
                 fontWeight: FontWeight.w600,
               ),
@@ -337,7 +326,7 @@ class BookCard extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [
               Colors.transparent,
-              Colors.black.withOpacity(0.65),
+              Colors.black.withValues(alpha: 0.65),
             ],
             stops: const [0.0, 0.6],
           ),
@@ -386,7 +375,7 @@ class BookCard extends StatelessWidget {
             end: Alignment.bottomCenter,
             colors: [
               Colors.transparent,
-              Colors.black.withOpacity(0.05),
+              Colors.black.withValues(alpha: 0.05),
             ],
           ),
         ),
@@ -420,7 +409,7 @@ class BookCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
         decoration: BoxDecoration(
-          color: Colors.black.withOpacity(0.5),
+          color: Colors.black.withValues(alpha: 0.5),
           borderRadius: BorderRadius.circular(4),
         ),
         child: Text(
@@ -430,6 +419,35 @@ class BookCard extends StatelessWidget {
             fontSize: 9,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.3,
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ============================================================
+  // 紧凑格式徽章（用于 List 卡片小封面）
+  // ============================================================
+
+  /// 紧凑格式徽章（用于 List 卡片小封面）
+  Widget _buildCompactFormatBadge(ThemeData theme) {
+    return Positioned(
+      right: 0,
+      bottom: 0,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 1),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.6),
+          borderRadius: const BorderRadius.only(
+            bottomRight: Radius.circular(6),
+          ),
+        ),
+        child: Text(
+          book.formatDisplayName,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 7,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -452,7 +470,7 @@ class BookCard extends StatelessWidget {
           color: theme.colorScheme.primary,
           boxShadow: [
             BoxShadow(
-              color: theme.colorScheme.primary.withOpacity(0.4),
+              color: theme.colorScheme.primary.withValues(alpha: 0.4),
               blurRadius: 4,
               spreadRadius: 1,
             ),
@@ -478,7 +496,7 @@ class BookCard extends StatelessWidget {
           color: theme.colorScheme.primary,
           boxShadow: [
             BoxShadow(
-              color: theme.colorScheme.primary.withOpacity(0.4),
+              color: theme.colorScheme.primary.withValues(alpha: 0.4),
               blurRadius: 6,
             ),
           ],
@@ -501,7 +519,7 @@ class BookCard extends StatelessWidget {
           width: constraints.maxWidth,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(2),
-            color: theme.colorScheme.surfaceVariant,
+            color: theme.colorScheme.surfaceContainerHighest,
           ),
           child: FractionallySizedBox(
             alignment: Alignment.centerLeft,
@@ -517,27 +535,6 @@ class BookCard extends StatelessWidget {
           ),
         );
       },
-    );
-  }
-
-  // ============================================================
-  // 信息标签
-  // ============================================================
-
-  Widget _buildInfoChip(ThemeData theme, String text, IconData icon) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(icon, size: 12, color: theme.colorScheme.onSurface.withOpacity(0.35)),
-        const SizedBox(width: 3),
-        Text(
-          text,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: theme.colorScheme.onSurface.withOpacity(0.4),
-            fontSize: 10,
-          ),
-        ),
-      ],
     );
   }
 
@@ -565,15 +562,5 @@ class BookCard extends StatelessWidget {
       default:
         return Icons.insert_drive_file;
     }
-  }
-
-  String _formatLastRead(DateTime dt) {
-    final now = DateTime.now();
-    final diff = now.difference(dt);
-    if (diff.inMinutes < 1) return '刚刚';
-    if (diff.inHours < 1) return '${diff.inMinutes}分钟前';
-    if (diff.inDays < 1) return '${diff.inHours}小时前';
-    if (diff.inDays < 7) return '${diff.inDays}天前';
-    return '${dt.month}/${dt.day}';
   }
 }

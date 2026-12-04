@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:yunji/core/database/database.dart';
-import 'package:yunji/core/importer/hash_cache.dart';
 import 'package:yunji/core/importer/importer.dart';
 import 'package:yunji/core/scanner/file_scanner.dart';
 import 'package:yunji/core/search/search_engine.dart';

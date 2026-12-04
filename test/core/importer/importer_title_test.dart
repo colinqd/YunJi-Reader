@@ -16,7 +16,6 @@ const _revised = '修订版'; // Revised
 const _complete = '完整版'; // Complete
 const _expanded = '增订版'; // Expanded
 const _done = '完'; // Done
-const _proofread = '校对'; // Proofread
 const _full = '精校版'; // Full/Proofread version
 const _bookBracketOpen = '《';
 const _bookBracketClose = '》';
@@ -53,7 +52,7 @@ void main() {
   group('sanitizeEpubTitle - remove metadata tags', () {
     test('remove [] tags', () {
       expect(sanitizeEpubTitle('$_sanx [Done] [Proofread]'), _sanx);
-      expect(sanitizeEpubTitle('${_doupo}[Proofread]'), _doupo);
+      expect(sanitizeEpubTitle('$_doupo[Proofread]'), _doupo);
     });
 
     test('remove Chinese [] tags', () {

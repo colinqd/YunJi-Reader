@@ -1,12 +1,9 @@
 import 'dart:io';
 
 import 'package:epubx/epubx.dart' as epubx;
-import 'package:logging/logging.dart';
 
 import '../../models/book.dart' show BookFormat;
 import '../../models/reader_content.dart';
-
-final _logger = Logger('EpubReader');
 
 class EpubReader {
   /// 解析 EPUB 文件，返回统一阅读内容模型

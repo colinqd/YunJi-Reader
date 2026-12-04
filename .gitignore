@@ -54,3 +54,27 @@ app.*.map.json
 
 # Native Rust Core
 /native_core/target/
+
+# 本地 Agent 文档、测试数据与调试产物
+/.trae/
+/analyze_*.txt
+/bld.txt
+/blde.txt
+/build_*.txt
+/d_err.txt
+/d_out.txt
+/debug_err.txt
+/debug_run.txt
+/debug_screen*.png
+/imp_err.txt
+/imp_out.txt
+/p2_err.txt
+/p2_out.txt
+/ui_dump*.xml
+/ui_err.txt
+/ui_out.txt
+
+# 签名与本地密钥
+/android/key.properties
+*.jks
+*.keystore

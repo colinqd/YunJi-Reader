@@ -37,9 +37,9 @@ final class PlatformPath {
     return result;
   }
 
-  static Future<String> toLocalPath(String pathOrUri) async {
+  static Future<String> toLocalPath(String pathOrUri, {bool strict = false}) async {
     if (pathOrUri.startsWith('content://')) {
-      return _safToLocalCache(pathOrUri);
+      return _safToLocalCache(pathOrUri, strict: strict);
     }
     if (pathOrUri.startsWith('file://')) {
       return Uri.parse(pathOrUri).toFilePath();
@@ -106,7 +106,7 @@ final class PlatformPath {
     return Uri.file(normalize(path)).toString();
   }
 
-  static Future<String> _safToLocalCache(String safUri) async {
+  static Future<String> _safToLocalCache(String safUri, {required bool strict}) async {
     try {
       const channel = MethodChannel('com.example.yunji/saf');
       // Kotlin 侧直接把文件流式复制到缓存目录，返回本地路径，
@@ -115,8 +115,11 @@ final class PlatformPath {
       if (localPath != null && localPath.isNotEmpty) {
         return localPath;
       }
-    } catch (e) {
-      // ignore
+      if (strict) {
+        throw PlatformException(code: 'CACHE_ERROR', message: '未能读取所选文件');
+      }
+    } catch (_) {
+      if (strict) rethrow;
     }
     return safUri;
   }

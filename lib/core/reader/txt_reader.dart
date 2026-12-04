@@ -136,24 +136,16 @@ class TxtReader {
   static List<ReaderParagraph> _textToParagraphs(String text) {
     final paragraphs = <ReaderParagraph>[];
 
-    // 按空行或缩进分割段落
+    // 按行分割：每个非空行作为一个独立段落
+    // 避免整章合并为单个超长段落导致 SelectableText 占满整屏吞掉点击手势
     final lines = text.split(RegExp(r'\n'));
-    final buffer = StringBuffer();
 
     for (final line in lines) {
       final trimmed = line.trim();
       if (trimmed.isEmpty) {
-        if (buffer.isNotEmpty) {
-          paragraphs.add(ReaderParagraph(text: buffer.toString().trim()));
-          buffer.clear();
-        }
-      } else {
-        if (buffer.isNotEmpty) buffer.write('\n');
-        buffer.write(trimmed);
+        continue;
       }
-    }
-    if (buffer.isNotEmpty) {
-      paragraphs.add(ReaderParagraph(text: buffer.toString().trim()));
+      paragraphs.add(ReaderParagraph(text: trimmed));
     }
 
     return paragraphs;

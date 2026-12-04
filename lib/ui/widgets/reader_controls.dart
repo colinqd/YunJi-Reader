@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/library_state.dart';
 import '../../models/reader_settings.dart';
+import 'zoom_indicator_bar.dart';
 
 /// 阅读器控件栏位置：顶部工具栏 / 底部进度栏
 enum ReaderControlsPosition { top, bottom }
@@ -15,6 +16,8 @@ class ReaderControls extends ConsumerWidget {
   final VoidCallback? onBookmark;
   final VoidCallback? onOcrReflow;
   final VoidCallback? onEncoding;
+  final VoidCallback? onTtsToggle;
+  final bool isTtsPlaying;
   final void Function(String)? onMenuSelected;
   final double progress;
   final String? chapterTitle;
@@ -25,6 +28,15 @@ class ReaderControls extends ConsumerWidget {
   final ReaderControlsPosition position;
   /// 是否为文本格式：true 显示缩放/字号控件；false（PDF/图片/音频）只显示进度
   final bool showTextControls;
+  /// 页面级缩放回调（PDF/图片格式使用）
+  final VoidCallback? onPageZoomIn;
+  final VoidCallback? onPageZoomOut;
+  final VoidCallback? onPageZoomReset;
+  /// 当前页面缩放比例（用于显示百分比）
+  final double pageZoomScale;
+  /// 智能居中切换
+  final VoidCallback? onSmartCenter;
+  final bool smartCenterEnabled;
 
   const ReaderControls({
     super.key,
@@ -34,6 +46,8 @@ class ReaderControls extends ConsumerWidget {
     this.onBookmark,
     this.onOcrReflow,
     this.onEncoding,
+    this.onTtsToggle,
+    this.isTtsPlaying = false,
     this.onMenuSelected,
     required this.progress,
     this.chapterTitle,
@@ -42,6 +56,12 @@ class ReaderControls extends ConsumerWidget {
     this.hasBookmark = false,
     this.position = ReaderControlsPosition.top,
     this.showTextControls = true,
+    this.onPageZoomIn,
+    this.onPageZoomOut,
+    this.onPageZoomReset,
+    this.pageZoomScale = 1.0,
+    this.onSmartCenter,
+    this.smartCenterEnabled = true,
   });
 
   @override
@@ -64,7 +84,7 @@ class ReaderControls extends ConsumerWidget {
         color: theme.scaffoldBackgroundColor,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 4,
             offset: const Offset(0, 2),
           ),
@@ -95,6 +115,12 @@ class ReaderControls extends ConsumerWidget {
             onPressed: onBookmark,
             tooltip: l10n.readerAddBookmark,
           ),
+          if (onTtsToggle != null)
+            IconButton(
+              icon: Icon(isTtsPlaying ? Icons.pause_circle_filled : Icons.play_circle_outline),
+              onPressed: onTtsToggle,
+              tooltip: '语音朗读',
+            ),
           if (onOcrReflow != null)
             IconButton(
               icon: const Icon(Icons.text_snippet_outlined),
@@ -156,7 +182,7 @@ class ReaderControls extends ConsumerWidget {
         color: theme.scaffoldBackgroundColor,
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 4,
             offset: const Offset(0, -2),
           ),
@@ -193,7 +219,7 @@ class ReaderControls extends ConsumerWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withOpacity(0.6),
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                       fontSize: 11,
                     ),
                   ),
@@ -202,15 +228,46 @@ class ReaderControls extends ConsumerWidget {
                   Text(
                     '$currentPage / $totalPages',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withOpacity(0.6),
+                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
                       fontSize: 11,
                     ),
                   ),
                 const SizedBox(width: 8),
+                if (onSmartCenter != null) ...[
+                  InkWell(
+                    onTap: onSmartCenter,
+                    child: Icon(
+                      smartCenterEnabled ? Icons.center_focus_strong : Icons.center_focus_weak,
+                      size: 16,
+                      color: smartCenterEnabled
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 if (showTextControls) ...[
-                  _buildZoomControl(context, theme, settings, ref, l10n),
+                  ZoomIndicatorBar(
+                    value: settings.zoomLevel,
+                    min: 0.5,
+                    max: 3.0,
+                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).setZoomLevel(v),
+                    onReset: () => ref.read(readerSettingsProvider.notifier).setZoomLevel(1.0),
+                  ),
                   const SizedBox(width: 8),
                   _buildFontSizeControl(context, theme, settings, ref),
+                  const SizedBox(width: 8),
+                ] else ...[
+                  ZoomIndicatorBar(
+                    value: pageZoomScale,
+                    min: 0.5,
+                    max: 5.0,
+                    step: 0.2,
+                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).setPageZoomLevel(v),
+                    onReset: () => ref.read(readerSettingsProvider.notifier).setPageZoomLevel(1.0),
+                  ),
+                  const SizedBox(width: 8),
+                  _buildPageFontSizeControl(context, theme, ref),
                   const SizedBox(width: 8),
                 ],
               ],
@@ -221,70 +278,14 @@ class ReaderControls extends ConsumerWidget {
     );
   }
 
-  Widget _buildZoomControl(
-    BuildContext context,
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-    AppLocalizations l10n,
-  ) {
-    return Container(
-      height: 24,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: theme.dividerColor),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          InkWell(
-            onTap: () => ref.read(readerSettingsProvider.notifier)
-                .setZoomLevel(settings.zoomLevel - 0.1),
-            borderRadius: const BorderRadius.horizontal(left: Radius.circular(12)),
-            child: Tooltip(
-              message: l10n.readerZoomOut,
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(Icons.zoom_out, size: 14),
-              ),
-            ),
-          ),
-          InkWell(
-            onTap: () => ref.read(readerSettingsProvider.notifier).setZoomLevel(1.0),
-            child: Tooltip(
-              message: l10n.readerZoomReset,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: Text(
-                  '${(settings.zoomLevel * 100).toInt()}%',
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ),
-          InkWell(
-            onTap: () => ref.read(readerSettingsProvider.notifier)
-                .setZoomLevel(settings.zoomLevel + 0.1),
-            borderRadius: const BorderRadius.horizontal(right: Radius.circular(12)),
-            child: Tooltip(
-              message: l10n.readerZoomIn,
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 6),
-                child: Icon(Icons.zoom_in, size: 14),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
+  /// 正文字号调节（文本格式）
   Widget _buildFontSizeControl(
     BuildContext context,
     ThemeData theme,
     ReaderSettings settings,
     WidgetRef ref,
   ) {
+    final notifier = ref.read(readerSettingsProvider.notifier);
     return Container(
       height: 24,
       decoration: BoxDecoration(
@@ -294,29 +295,64 @@ class ReaderControls extends ConsumerWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          InkWell(
-            onTap: () => ref.read(readerSettingsProvider.notifier)
-                .setFontSize(settings.fontSize - 1),
-            borderRadius: const BorderRadius.horizontal(left: Radius.circular(12)),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text('A', style: TextStyle(fontSize: 10)),
+          _zoomButton(
+            Icons.text_decrease,
+            settings.fontSize > 8 ? () => notifier.setFontSize(settings.fontSize - 1) : null,
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4),
+            child: Text(
+              '${settings.fontSize.toInt()}',
+              style: theme.textTheme.labelSmall,
             ),
           ),
-          Text(
-            '${settings.fontSize.toInt()}',
-            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
-          ),
-          InkWell(
-            onTap: () => ref.read(readerSettingsProvider.notifier)
-                .setFontSize(settings.fontSize + 1),
-            borderRadius: const BorderRadius.horizontal(right: Radius.circular(12)),
-            child: const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text('A', style: TextStyle(fontSize: 14)),
-            ),
+          _zoomButton(
+            Icons.text_increase,
+            settings.fontSize < 36 ? () => notifier.setFontSize(settings.fontSize + 1) : null,
           ),
         ],
+      ),
+    );
+  }
+
+  /// 页面缩放调节（PDF/图片格式）
+  Widget _buildPageFontSizeControl(
+    BuildContext context,
+    ThemeData theme,
+    WidgetRef ref,
+  ) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface.withValues(alpha: 0.8),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _zoomButton(Icons.remove, onPageZoomOut),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Text(
+              '${(pageZoomScale * 100).toInt()}%',
+              style: theme.textTheme.labelSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          _zoomButton(Icons.add, onPageZoomIn),
+        ],
+      ),
+    );
+  }
+
+  Widget _zoomButton(IconData icon, VoidCallback? onTap) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(icon, size: 16),
       ),
     );
   }

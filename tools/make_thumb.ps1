@@ -1,4 +1,4 @@
-Add-Type -AssemblyName System.Drawing
+﻿Add-Type -AssemblyName System.Drawing
 $src = 'd:\MyProg\Read\assets\app_icon_source.png'
 $img = [System.Drawing.Bitmap]::FromFile($src)
 # 缩到 512x512 整图

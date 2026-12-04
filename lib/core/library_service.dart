@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:drift/drift.dart' show Value;
-import 'package:logging/logging.dart';
-import 'package:path/path.dart' as p;
 
 import 'database/database.dart';
 import 'scanner/file_scanner.dart';
@@ -10,17 +8,15 @@ import 'scanner/scanner_factory.dart';
 import 'search/search_engine.dart';
 import 'importer/importer.dart';
 
-final _logger = Logger('LibraryService');
-
 final class LibraryService {
   final AppDatabase _db;
-  final SearchEngine _searchEngine;
+  final DartFallbackSearchEngine _searchEngine;
   final BookImporter _importer;
   final BaseFileScanner _scanner;
 
   LibraryService._({
     required AppDatabase db,
-    required SearchEngine searchEngine,
+    required DartFallbackSearchEngine searchEngine,
     required String coverDir,
     required String cacheDir,
   })  : _db = db,
@@ -29,49 +25,50 @@ final class LibraryService {
         _importer = BookImporter(
           db: db,
           scanner: ScannerFactory.create(db),
-          searchEngine: searchEngine,
           coverDir: coverDir,
           cacheDir: cacheDir,
         );
 
-  static LibraryService? _instance;
+  static Future<LibraryService>? _instance;
 
   static Future<LibraryService> getInstance({
     required String coverDir,
     required String cacheDir,
+  }) {
+    return _instance ??= _openSingleton(coverDir, cacheDir);
+  }
+
+  static Future<LibraryService> _openSingleton(
+    String coverDir,
+    String cacheDir,
+  ) async {
+    try {
+      return await open(
+        db: await AppDatabase.getInstance(),
+        coverDir: coverDir,
+        cacheDir: cacheDir,
+      );
+    } catch (_) {
+      _instance = null;
+      rethrow;
+    }
+  }
+
+  /// 创建使用指定数据库的服务；调用者仍负责关闭数据库。
+  static Future<LibraryService> open({
+    required AppDatabase db,
+    required String coverDir,
+    required String cacheDir,
   }) async {
-    if (_instance != null) return _instance!;
-
-    final db = await AppDatabase.getInstance();
-    final searchEngine = await _resolveSearchEngine(db, cacheDir);
-    await searchEngine.initialize(p.join(cacheDir, 'search_index'));
-
-    _instance = LibraryService._(
+    // 旧的 standalone Tantivy 桥接库未随应用打包。统一由数据库为元数据索引供数。
+    final searchEngine = DartFallbackSearchEngine(db);
+    await searchEngine.initialize('');
+    return LibraryService._(
       db: db,
       searchEngine: searchEngine,
       coverDir: coverDir,
       cacheDir: cacheDir,
     );
-    return _instance!;
-  }
-
-  static Future<SearchEngine> _resolveSearchEngine(
-    AppDatabase db,
-    String cacheDir,
-  ) async {
-    final tantivyDir = p.join(cacheDir, 'tantivy');
-    final tantivy = TantivySearchEngine(db, tantivyDir);
-    try {
-      await tantivy.initialize(tantivyDir);
-      if (tantivy.isInitialized) {
-        return tantivy;
-      }
-    } catch (e) {
-      _logger.warning('Tantivy init failed, falling back to Dart: $e');
-    }
-    final fallback = DartFallbackSearchEngine(db);
-    await fallback.initialize(tantivyDir);
-    return fallback;
   }
 
   // ============================================================
@@ -90,19 +87,38 @@ final class LibraryService {
   // 导入 API
   // ============================================================
 
-  Future<Book?> importBook(String filePath, {String? bookshelfId, List<String>? tags}) {
-    return _importer.importSingleFile(filePath, targetBookshelfId: bookshelfId, tags: tags);
+  Future<Book?> importBook(
+    String filePath, {
+    String? directoryId,
+    List<String>? tags,
+    String? fileUri,
+    List<FailedFile>? failureSink,
+    ImportProgressCallback? onProgress,
+    CancelToken? cancelToken,
+    String? importBatchId,
+  }) {
+    return _importer.importSingleFile(
+      filePath,
+      targetDirectoryId: directoryId,
+      tags: tags,
+      fileUri: fileUri,
+      failureSink: failureSink,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      importBatchId: importBatchId,
+    );
   }
 
   Future<BatchImportResult> importDirectory(
     String directoryPath, {
-    String? bookshelfId,
+    String? directoryId,
     int concurrency = 4,
     int maxDepth = 5,
     List<String>? allowedExtensions,
     bool recursive = true,
     ImportProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? importBatchId,
   }) async {
     final options = DirectoryImportOptions(
       maxDepth: maxDepth,
@@ -113,37 +129,48 @@ final class LibraryService {
     return _importer.importDirectory(
       directoryPath,
       options: options,
-      targetBookshelfId: bookshelfId,
+      targetDirectoryId: directoryId,
       onProgress: onProgress,
       cancelToken: cancelToken,
+      importBatchId: importBatchId,
     );
   }
 
-  /// 批量导入文件到指定书架
+  /// 批量导入文件到指定目录
   Future<BatchImportResult> importBatch(
     List<FileDiscoveryResult> files, {
-    String? bookshelfId,
+    String? directoryId,
     int concurrency = 4,
     ImportProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? importBatchId,
   }) {
     return _importer.importBatch(
       files,
-      targetBookshelfId: bookshelfId,
+      targetDirectoryId: directoryId,
       concurrency: concurrency,
       onProgress: onProgress,
       cancelToken: cancelToken,
+      importBatchId: importBatchId,
     );
   }
 
   Future<BatchImportResult> autoImport({
-    String? bookshelfId,
+    String? directoryId,
     ImportProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? importBatchId,
   }) {
     return _importer.importDiscovered(
-        targetBookshelfId: bookshelfId, onProgress: onProgress, cancelToken: cancelToken);
+      targetDirectoryId: directoryId,
+      onProgress: onProgress,
+      cancelToken: cancelToken,
+      importBatchId: importBatchId,
+    );
   }
+
+  Future<List<String>> undoImportBatch(ImportBatch batch) =>
+      _db.undoImportBatch(batch);
 
   Stream<ImportProgress> get importProgressStream => _importer.importStream;
 
@@ -156,48 +183,23 @@ final class LibraryService {
   }
 
   // ============================================================
-  // 书架 API
+  // 目录书籍 API
   // ============================================================
 
-  Future<List<Bookshelve>> getBookshelves({String? directoryId}) {
-    if (directoryId != null) {
-      return _db.getBookshelvesByDirectory(directoryId);
-    }
-    return _db.getAllBookshelves();
+  Future<List<Book>> getBooksInDirectory(String directoryId) {
+    return _db.getBooksInDirectory(directoryId);
   }
 
-  Future<Bookshelve> createBookshelf(String name, {String? directoryId}) async {
-    final shelf = await _db.insertBookshelf(
-      BookshelvesCompanion.insert(
-        name: name,
-        directoryId: Value.absentIfNull(directoryId),
-      ),
-    );
-    return shelf;
+  Future<void> addBookToDirectory(String directoryId, String bookId) {
+    return _db.addBookToDirectory(directoryId, bookId);
   }
 
-  Future<void> deleteBookshelf(String id) async {
-    await (_db.delete(_db.bookshelves)..where((b) => b.id.equals(id))).go();
+  Future<void> removeBookFromDirectory(String directoryId, String bookId) {
+    return _db.removeBookFromDirectory(directoryId, bookId);
   }
 
-  Future<void> renameBookshelf(String id, String newName) async {
-    await (_db.update(_db.bookshelves)..where((b) => b.id.equals(id)))
-        .write(BookshelvesCompanion(name: Value(newName)));
-  }
-
-  Future<void> addBookToBookshelf(String bookshelfId, String bookId) async {
-    await _db.addBookToBookshelf(bookshelfId, bookId);
-  }
-
-  Future<void> removeBookFromBookshelf(String bookshelfId, String bookId) async {
-    await (_db.delete(_db.bookshelfBooks)
-          ..where((b) => b.bookshelfId.equals(bookshelfId))
-          ..where((b) => b.bookId.equals(bookId)))
-        .go();
-  }
-
-  Future<List<Book>> getBooksInBookshelf(String bookshelfId) async {
-    return _db.getBooksInBookshelf(bookshelfId);
+  Future<List<String>> getDirectoriesForBook(String bookId) {
+    return _db.getDirectoriesForBook(bookId);
   }
 
   // ============================================================
@@ -210,8 +212,7 @@ final class LibraryService {
     final existing = await _db.getTagByName(name);
     if (existing != null) return existing;
 
-    final id = await _db.insertTag(TagsCompanion.insert(name: name));
-    return _db.getTagById(id.toString());
+    return _db.insertTagReturning(TagsCompanion.insert(name: name));
   }
 
   Future<void> addTagToBook(String tagId, String bookId) {
@@ -345,9 +346,7 @@ final class LibraryService {
   Future<List<Book>> getRecentBooks({int limit = 20}) => _db.getRecentBooks(limit: limit);
   Future<List<Book>> getFavoriteBooks() => _db.getFavoriteBooks();
 
-  Future<void> rebuildSearchIndex() async {
-    await _importer.rebuildFullTextIndex();
-  }
+  Future<void> rebuildSearchIndex() => _searchEngine.rebuildFromDatabase();
 
   Future<void> dispose() async {
     await _scanner.dispose();

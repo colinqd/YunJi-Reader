@@ -4,9 +4,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart' show Intl;
 import 'package:logging/logging.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'core/backup/backup_service.dart';
+import 'core/reader/font_manager.dart';
 import 'l10n/app_locales.dart';
+import 'state/library_state.dart';
 
 void main() async {
   // 自定义全局 ErrorWidget，避免在 release 模式下出现大段黄色异常堆叠
@@ -34,15 +38,44 @@ void main() async {
     );
   };
 
-  Logger.root.level = Level.ALL;
-  Logger.root.onRecord.listen((record) {
-    debugPrint('${record.level.name}: ${record.time}: ${record.message}');
-  });
+  // 日志仅在 debug 模式下输出；release 模式下禁用以避免 I/O 开销拖慢启动
+  if (kDebugMode) {
+    Logger.root.level = Level.ALL;
+    Logger.root.onRecord.listen((record) {
+      debugPrint('${record.level.name}: ${record.time}: ${record.message}');
+    });
+  } else {
+    Logger.root.level = Level.OFF;
+  }
 
   WidgetsFlutterBinding.ensureInitialized();
 
+  String? restoreNotice;
+  late final SharedPreferences prefs;
+  try {
+    // 必须先处理备份，随后才能初始化书库以及设置消费者。
+    restoreNotice = await BackupService.instance.initializeAtStartup();
+    prefs = await SharedPreferences.getInstance();
+  } catch (error, stack) {
+    Logger('startup').severe('初始化书库数据失败', error, stack);
+    runApp(const MaterialApp(
+      home: Scaffold(
+        body: Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text('无法安全打开书库。请关闭其他应用窗口、检查可用存储空间后重新启动。请勿清除应用数据。'),
+          ),
+        ),
+      ),
+    ));
+    return;
+  }
+
+  // 恢复已导入的自定义字体（非阻塞：不延迟首帧渲染，后台完成后自动触发重绘）
+  FontManager.instance.restoreFonts();
+
   // 默认中文
-  final initialLocale = AppLocales.fallback;
+  const initialLocale = AppLocales.fallback;
   Intl.defaultLocale = initialLocale.toLanguageTag();
 
   SystemChrome.setPreferredOrientations([
@@ -67,7 +100,22 @@ void main() async {
 
   runApp(
     ProviderScope(
+      overrides: [
+        readerSettingsProvider.overrideWith(
+          (ref) => ReaderSettingsNotifier(preferences: prefs),
+        ),
+      ],
       child: App(router: router),
     ),
   );
+
+  if (restoreNotice != null) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final context = router.routerDelegate.navigatorKey.currentContext;
+      if (context == null) return;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(restoreNotice!)),
+      );
+    });
+  }
 }

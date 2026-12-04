@@ -19,7 +19,7 @@ final ThemeData lightThemeData = ThemeData(
   ),
   cardTheme: CardTheme(
     elevation: 1,
-    shadowColor: Colors.black.withOpacity(0.08),
+    shadowColor: Colors.black.withValues(alpha: 0.08),
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     clipBehavior: Clip.antiAlias,
   ),
@@ -70,7 +70,7 @@ final ThemeData lightThemeData = ThemeData(
     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
     side: BorderSide.none,
     backgroundColor: const Color(0xFFF0F0F0),
-    selectedColor: const Color(0xFF4A90D9).withOpacity(0.15),
+    selectedColor: const Color(0xFF4A90D9).withValues(alpha: 0.15),
     labelStyle: const TextStyle(fontSize: 13),
   ),
   progressIndicatorTheme: const ProgressIndicatorThemeData(

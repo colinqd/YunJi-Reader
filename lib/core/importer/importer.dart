@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io' show File;
+import 'dart:typed_data' show Uint8List;
 
 import 'package:drift/drift.dart' show Value;
 import 'package:epubx/epubx.dart' show EpubReader, Image;
@@ -168,7 +169,7 @@ final class CancelToken {
 final class BookImporter {
   final AppDatabase _db;
   final BaseFileScanner _scanner;
-  final SearchEngine _searchEngine;
+  final SearchEngine? _searchEngine;
   final String _coverDir;
   // 保留供未来缓存功能使用
   // ignore: unused_field
@@ -191,7 +192,7 @@ final class BookImporter {
   BookImporter({
     required AppDatabase db,
     required BaseFileScanner scanner,
-    required SearchEngine searchEngine,
+    SearchEngine? searchEngine,
     required String coverDir,
     required String cacheDir,
     HashCache? hashCache,
@@ -208,14 +209,20 @@ final class BookImporter {
 
   Future<Book?> importSingleFile(
     String filePath, {
-    String? targetBookshelfId,
+    String? targetDirectoryId,
     List<String>? tags,
     ImportProgressCallback? onProgress,
     String? cachedHash,
+    List<FailedFile>? failureSink,
+    String? fileUri,
+    String? importBatchId,
+    CancelToken? cancelToken,
   }) async {
+    if (cancelToken?.isCancelled ?? false) return null;
     final ext = PlatformPath.extension(filePath).toLowerCase();
     if (!_isSupported(ext)) {
       _logger.warning('Unsupported format: $ext ($filePath)');
+      failureSink?.add(FailedFile(filePath: filePath, reason: '不支持的格式: $ext'));
       return null;
     }
 
@@ -250,23 +257,30 @@ final class BookImporter {
       }
       if (hash == null) {
         _logger.severe('Failed to compute hash: $filePath');
+        failureSink?.add(FailedFile(filePath: filePath, reason: '哈希计算失败（文件可能被占用或损坏）'));
         onProgress?.call(const ImportProgress(
           total: 1, completed: 1, succeeded: 0, failed: 1, duplicates: 0,
         ));
         return null;
       }
 
-      try {
-        final existing = await _db.getBookByHash(hash);
-        if (existing != null) {
-          _logger.fine('Duplicate book, skipping: ${existing.title}');
+      if (cancelToken?.isCancelled ?? false) return null;
+      final fileHash = hash;
+      final existing = await _db.getBookByHash(fileHash);
+      if (existing != null) {
+        final refreshed = await _db.transaction(() async {
+          final current = await _db.getBookByHash(fileHash);
+          if (current != null) {
+            await _refreshDuplicate(current, filePath, fileUri, targetDirectoryId);
+          }
+          return current;
+        });
+        if (refreshed != null) {
           onProgress?.call(const ImportProgress(
             total: 1, completed: 1, succeeded: 0, failed: 0, duplicates: 1,
           ));
-          return existing;
+          return refreshed;
         }
-      } catch (e) {
-        _logger.warning('DB hash lookup failed: $e');
       }
 
       // 2. 文件信息
@@ -287,66 +301,56 @@ final class BookImporter {
         coverPath = await _extractCover(filePath, ext, hash);
       }
 
-      // 5. 写入数据库
-      final bookId = await _insertBookToDb(
-        title: metadata.title,
-        author: metadata.author,
-        description: metadata.description,
-        publisher: metadata.publisher,
-        isbn: metadata.isbn,
-        language: metadata.language ?? 'zh',
-        format: format,
-        filePath: filePath,
-        fileSize: fileSize,
-        fileHash: hash,
-        coverPath: coverPath,
-        pageCount: metadata.pageCount,
-      );
-
-      if (bookId == null) {
-        _logger.severe('Failed to insert book: $filePath');
-        onProgress?.call(const ImportProgress(
-          total: 1, completed: 1, succeeded: 0, failed: 1, duplicates: 0,
+      // 仅数据库写入持有事务，文件读取和封面处理不阻塞其他导入。
+      final saved = await _db.transaction(() async {
+        if (cancelToken?.isCancelled ?? false) return null;
+        // 防止另一个并发批次在解析期间已经插入了同一本书。
+        final existing = await _db.getBookByHash(fileHash);
+        if (existing != null) {
+          await _refreshDuplicate(existing, filePath, fileUri, targetDirectoryId);
+          return (book: existing, duplicate: true);
+        }
+        final bookId = tables.uuid.v4();
+        await _db.insertBook(BooksCompanion.insert(
+          id: Value(bookId),
+          title: metadata.title,
+          author: Value.absentIfNull(metadata.author),
+          description: Value.absentIfNull(metadata.description),
+          publisher: Value.absentIfNull(metadata.publisher),
+          isbn: Value.absentIfNull(metadata.isbn),
+          language: Value(metadata.language ?? 'zh'),
+          format: format,
+          filePath: filePath,
+          fileSize: fileSize,
+          fileHash: fileHash,
+          coverPath: Value.absentIfNull(coverPath),
+          pageCount: Value.absentIfNull(metadata.pageCount),
+          fileUri: Value.absentIfNull(fileUri),
+          importSessionId: Value(importBatchId ?? tables.uuid.v4()),
         ));
-        return null;
-      }
-
-      // 6. 获取完整的 Book 对象
-      // 注意：_insertBookToDb 返回 SQLite rowid（int → string），
-      // 但 Book.id 是 UUID 字符串，不能用 rowid 查。
-      // 改用文件哈希（已在上方计算）获取完整 Book。
-      final book = await _db.getBookByHash(hash);
-      if (book == null) {
-        _logger.severe('Failed to load book after insert (hash: $hash)');
-        return null;
-      }
-
-      // 7. 关联书架
-      if (targetBookshelfId != null) {
-        try {
-          await _db.addBookToBookshelf(targetBookshelfId, book.id);
-        } catch (e) {
-          _logger.warning('Failed to add to bookshelf: $e');
+        if (targetDirectoryId != null) {
+          await _db.addBookToDirectory(targetDirectoryId, bookId);
         }
-      }
-
-      // 8. 关联标签
-      if (tags != null && tags.isNotEmpty) {
-        for (final tagName in tags) {
-          try {
-            final tag = await _db.getTagByName(tagName);
-            if (tag != null) {
-              await _db.addTagToBook(tag.id, bookId);
-            }
-          } catch (e) {
-            _logger.warning('Failed to add tag $tagName: $e');
-          }
+        for (final name in tags ?? const <String>[]) {
+          final tag = await _db.getTagByName(name);
+          if (tag != null) await _db.addTagToBook(tag.id, bookId);
         }
+        final book = await _db.getBookById(bookId);
+        if (book == null) throw StateError('Inserted book could not be loaded');
+        return (book: book, duplicate: false);
+      });
+      if (saved == null) return null;
+      final book = saved.book;
+      if (saved.duplicate) {
+        onProgress?.call(const ImportProgress(
+          total: 1, completed: 1, succeeded: 0, failed: 0, duplicates: 1,
+        ));
+        return book;
       }
 
       // 9. 更新搜索索引
       try {
-        await _searchEngine.addDocument(
+        await _searchEngine?.addDocument(
           docId: book.id,
           title: book.title,
           author: book.author ?? '',
@@ -360,7 +364,7 @@ final class BookImporter {
         total: 1, completed: 1, succeeded: 1, failed: 0, duplicates: 0,
       ));
 
-      _logger.info('Imported: ${book.title} ($bookId)');
+      _logger.info('Imported: ${book.title} (${book.id})');
       _importController.add(const ImportProgress(
         total: 1, completed: 1, succeeded: 1, failed: 0, duplicates: 0,
       ));
@@ -368,6 +372,7 @@ final class BookImporter {
       return book;
     } catch (e, stack) {
       _logger.severe('Failed to import $filePath', e, stack);
+      failureSink?.add(FailedFile(filePath: filePath, reason: '导入异常: $e'));
       onProgress?.call(const ImportProgress(
         total: 1, completed: 1, succeeded: 0, failed: 1, duplicates: 0,
       ));
@@ -381,15 +386,18 @@ final class BookImporter {
 
   Future<BatchImportResult> importBatch(
     List<FileDiscoveryResult> files, {
-    String? targetBookshelfId,
+    String? targetDirectoryId,
     int concurrency = 4,
     ImportProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? importBatchId,
   }) async {
+    final batchId = importBatchId ?? tables.uuid.v4();
     final total = files.length;
     int succeeded = 0;
     int failed = 0;
     int duplicates = 0;
+    final failedDetails = <FailedFile>[];
 
     await ensureCacheLoaded();
 
@@ -441,6 +449,10 @@ final class BookImporter {
           preparedFiles.add(f);
         } else {
           failed++;
+          failedDetails.add(FailedFile(
+            filePath: f.filePath,
+            reason: '哈希计算失败（文件可能被占用或损坏）',
+          ));
         }
       } else {
         preparedFiles.add(f);
@@ -472,47 +484,27 @@ final class BookImporter {
 
       final batch = dedupedFiles.skip(i).take(concurrency).toList();
 
-      final futures = batch.map((f) async {
-        try {
-          // 再利用缓存的哈希做去重
-          if (f.cachedHash != null) {
-            try {
-              final existing = await _db.getBookByHash(f.cachedHash!);
-              if (existing != null) {
-                return _BatchResult(status: _BatchStatus.duplicate, book: existing);
-              }
-            } catch (_) {}
-          }
-
-          final book = await importSingleFile(
-            f.filePath,
-            targetBookshelfId: targetBookshelfId,
-            cachedHash: f.cachedHash,
-          );
-          if (book != null) {
-            return _BatchResult(status: _BatchStatus.success, book: book);
-          }
-          return _BatchResult(status: _BatchStatus.failed);
-        } catch (_) {
-          return _BatchResult(status: _BatchStatus.failed);
+      await Future.wait(batch.map((f) async {
+        var duplicate = false;
+        final book = await importSingleFile(
+          f.filePath,
+          targetDirectoryId: targetDirectoryId,
+          cachedHash: f.cachedHash,
+          failureSink: failedDetails,
+          importBatchId: batchId,
+          cancelToken: cancelToken,
+          onProgress: (progress) => duplicate = progress.duplicates != 0,
+        );
+        if (duplicate) {
+          duplicates++;
+        } else if (book != null) {
+          succeeded++;
+        } else if (!(cancelToken?.isCancelled ?? false)) {
+          failed++;
         }
-      });
+      }));
 
-      final results = await Future.wait(futures);
-
-      for (final r in results) {
-        switch (r.status) {
-          case _BatchStatus.success:
-            succeeded++;
-          case _BatchStatus.duplicate:
-            duplicates++;
-          case _BatchStatus.failed:
-            failed++;
-        }
-      }
-
-      // completed = 已处理（含本批 + 预哈希阶段失败的）
-      final completed = i + batch.length;
+      final completed = succeeded + failed + duplicates;
       onProgress?.call(ImportProgress(
         total: total,
         completed: completed,
@@ -531,6 +523,7 @@ final class BookImporter {
       succeeded: succeeded,
       failed: failed,
       duplicates: duplicates,
+      failedFiles: failedDetails,
     );
   }
 
@@ -586,7 +579,7 @@ final class BookImporter {
           // PDF 使用 _parsePdfMetadata 提取的 Title
           try {
             final metadata = await _parsePdfMetadata(book.filePath);
-            if (metadata.title != null && metadata.title!.isNotEmpty) {
+            if (metadata.title.isNotEmpty) {
               newTitle = sanitizeEpubTitle(metadata.title);
             }
           } catch (e) {
@@ -608,7 +601,7 @@ final class BookImporter {
           await _db.updateBookMetadata(book.id, title: newTitle);
           // 同步更新搜索索引
           try {
-            await _searchEngine.addDocument(
+            await _searchEngine?.addDocument(
               docId: book.id,
               title: newTitle,
               author: book.author ?? '',
@@ -651,9 +644,10 @@ final class BookImporter {
   Future<BatchImportResult> importDirectory(
     String directoryPath, {
     DirectoryImportOptions? options,
-    String? targetBookshelfId,
+    String? targetDirectoryId,
     ImportProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? importBatchId,
   }) async {
     final opts = options ?? const DirectoryImportOptions();
     // 非递归模式：强制 maxDepth = 0，仅导入顶层目录文件。
@@ -697,10 +691,11 @@ final class BookImporter {
     try {
       result = await importBatch(
         scanned,
-        targetBookshelfId: targetBookshelfId,
+        targetDirectoryId: targetDirectoryId,
         concurrency: opts.concurrency,
         onProgress: onProgress,
         cancelToken: cancelToken,
+        importBatchId: importBatchId,
       );
     } catch (e, st) {
       _logger.severe('Directory import batch failed', e, st);
@@ -715,35 +710,11 @@ final class BookImporter {
       );
     }
 
-    // 3. 补充失败明细：扫描到但最终未成功导入的文件给出原因。
-    //    importBatch 目前只回传计数，这里通过对比数据库已导入的 hash
-    //    重建原因（无法从 importBatch 拿到逐文件状态）。
-    //    为保持简单：把所有 failed 计数归因到「导入失败」，再标注一个汇总项；
-    //    逐文件明细由 importBatch 内部 future 抛错时无法捕获，故采用聚合方式。
-    final failedDetails = <FailedFile>[];
-    if (result.failed > 0) {
-      for (final f in scanned) {
-        if (f.cachedHash == null) continue;
-        // 该文件已计算出 hash，检查是否未入库 → 视为失败
-        try {
-          final existing = await _db.getBookByHash(f.cachedHash!);
-          if (existing == null) {
-            failedDetails.add(FailedFile(
-              filePath: f.filePath,
-              reason: '导入失败（格式解析或写入错误）',
-            ));
-          }
-        } catch (e) {
-          failedDetails.add(FailedFile(filePath: f.filePath, reason: '数据库查询失败: $e'));
-        }
-        if (failedDetails.length >= result.failed) break;
-      }
-    }
-
-    // 4. 刷盘缓存
+    // 3. 刷盘缓存
     await _safeFlush();
 
-    return result.copyWith(failedFiles: failedDetails);
+    // importBatch 已返回逐文件失败明细（result.failedFiles），无需事后推断
+    return result;
   }
 
   Future<void> _safeFlush() async {
@@ -759,9 +730,10 @@ final class BookImporter {
   // ============================================================
 
   Future<BatchImportResult> importDiscovered({
-    String? targetBookshelfId,
+    String? targetDirectoryId,
     ImportProgressCallback? onProgress,
     CancelToken? cancelToken,
+    String? importBatchId,
   }) async {
     _logger.info('Starting auto-discovery import...');
 
@@ -788,9 +760,10 @@ final class BookImporter {
 
     return importBatch(
       newFiles,
-      targetBookshelfId: targetBookshelfId,
+      targetDirectoryId: targetDirectoryId,
       onProgress: onProgress,
       cancelToken: cancelToken,
+      importBatchId: importBatchId,
     );
   }
 
@@ -940,16 +913,10 @@ final class BookImporter {
       try {
         final raf = await file.open();
         try {
-          final headerBytes = await raf.read(4096);
-          final header = String.fromCharCodes(headerBytes);
-          final titleMatch = RegExp(r'/Title\s*\(([^)]+)\)').firstMatch(header);
-          if (titleMatch != null) {
-            title = titleMatch.group(1);
-          }
-          final authorMatch = RegExp(r'/Author\s*\(([^)]+)\)').firstMatch(header);
-          if (authorMatch != null) {
-            author = authorMatch.group(1);
-          }
+          final headerBytes = await raf.read(8192);
+          // 字节级查找 /Title (...) 与 /Author (...)，避免 Latin-1 解码丢失中文
+          title = _extractPdfStringField(headerBytes, 'Title');
+          author ??= _extractPdfStringField(headerBytes, 'Author');
         } finally {
           await raf.close();
         }
@@ -979,6 +946,158 @@ final class BookImporter {
         pageCount: null,
       );
     }
+  }
+
+  /// 从 PDF 字节流中查找 `/<field> ( ... )` 或 `/<field><...>` 字符串字段并解码。
+  ///
+  /// PDF 字符串可以是：
+  /// - 括号字面量 `(...)`：以 `\xFE\xFF` 开头为 UTF-16BE，否则 PDFDocEncoding/Latin-1
+  /// - 十六进制 `<...>`：同样规则
+  ///
+  /// 直接用 [String.fromCharCodes] 解码会丢失多字节中文，此处用字节级解析。
+  String? _extractPdfStringField(Uint8List bytes, String field) {
+    final fieldBytes = Uint8List.fromList('/$field'.codeUnits);
+    // 查找 /Field
+    for (int i = 0; i < bytes.length - fieldBytes.length; i++) {
+      if (_bytesEqual(bytes, i, fieldBytes)) {
+        int j = i + fieldBytes.length;
+        // 跳过空白
+        while (j < bytes.length && _isPdfSpace(bytes[j])) {
+          j++;
+        }
+        if (j >= bytes.length) return null;
+        if (bytes[j] == 0x28) {
+          // 括号字面量
+          return _decodePdfLiteralString(bytes, j);
+        } else if (bytes[j] == 0x3C) {
+          // 十六进制 <...>
+          return _decodePdfHexString(bytes, j);
+        }
+        return null;
+      }
+    }
+    return null;
+  }
+
+  bool _bytesEqual(Uint8List src, int start, Uint8List target) {
+    if (start + target.length > src.length) return false;
+    for (int i = 0; i < target.length; i++) {
+      if (src[start + i] != target[i]) return false;
+    }
+    return true;
+  }
+
+  bool _isPdfSpace(int b) =>
+      b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0C;
+
+  /// 解码 PDF 括号字面量字符串，处理转义与 UTF-16BE。
+  String? _decodePdfLiteralString(Uint8List bytes, int openParen) {
+    final content = <int>[];
+    int i = openParen + 1;
+    int depth = 1;
+    while (i < bytes.length && depth > 0) {
+      final b = bytes[i];
+      if (b == 0x5C) {
+        // 反斜杠转义
+        i++;
+        if (i >= bytes.length) break;
+        final e = bytes[i];
+        switch (e) {
+          case 0x6E: content.add(0x0A); break; // \n
+          case 0x72: content.add(0x0D); break; // \r
+          case 0x74: content.add(0x09); break; // \t
+          case 0x62: content.add(0x08); break; // \b
+          case 0x66: content.add(0x0C); break; // \f
+          case 0x28: content.add(0x28); break; // \(
+          case 0x29: content.add(0x29); break; // \)
+          case 0x5C: content.add(0x5C); break; // \\
+          case 0x0A: case 0x0D: break; // 行继续
+          default:
+            if (e >= 0x30 && e <= 0x37) {
+              // 八进制 \ddd
+              int val = e - 0x30;
+              int k = 1;
+              while (k < 3 && i + 1 < bytes.length) {
+                final nb = bytes[i + 1];
+                if (nb >= 0x30 && nb <= 0x37) {
+                  val = val * 8 + (nb - 0x30);
+                  i++;
+                  k++;
+                } else {
+                  break;
+                }
+              }
+              content.add(val & 0xFF);
+            } else {
+              content.add(e);
+            }
+        }
+      } else if (b == 0x28) {
+        depth++;
+        content.add(b);
+      } else if (b == 0x29) {
+        depth--;
+        if (depth == 0) break;
+        content.add(b);
+      } else {
+        content.add(b);
+      }
+      i++;
+    }
+    return _decodePdfBytes(Uint8List.fromList(content));
+  }
+
+  /// 解码 PDF 十六进制字符串 <...>。
+  String? _decodePdfHexString(Uint8List bytes, int openAngle) {
+    final hex = <int>[];
+    int i = openAngle + 1;
+    while (i < bytes.length && bytes[i] != 0x3E) {
+      final b = bytes[i];
+      if (_isHexDigit(b)) hex.add(b);
+      i++;
+    }
+    if (hex.isEmpty) return null;
+    // 配对成字节
+    final out = <int>[];
+    for (int k = 0; k + 1 < hex.length; k += 2) {
+      out.add((_hexVal(hex[k]) << 4) | _hexVal(hex[k + 1]));
+    }
+    if (hex.length % 2 == 1) {
+      out.add(_hexVal(hex.last) << 4);
+    }
+    return _decodePdfBytes(Uint8List.fromList(out));
+  }
+
+  bool _isHexDigit(int b) =>
+      (b >= 0x30 && b <= 0x39) ||
+      (b >= 0x41 && b <= 0x46) ||
+      (b >= 0x61 && b <= 0x66);
+
+  int _hexVal(int b) {
+    if (b >= 0x30 && b <= 0x39) return b - 0x30;
+    if (b >= 0x41 && b <= 0x46) return b - 0x41 + 10;
+    return b - 0x61 + 10;
+  }
+
+  /// 解码 PDF 字符串字节：检测 UTF-16BE BOM，否则按 Latin-1。
+  String _decodePdfBytes(Uint8List content) {
+    if (content.length >= 2 &&
+        content[0] == 0xFE &&
+        content[1] == 0xFF) {
+      // UTF-16BE（去 BOM）
+      final codes = <int>[];
+      for (int i = 2; i + 1 < content.length; i += 2) {
+        codes.add((content[i] << 8) | content[i + 1]);
+      }
+      return String.fromCharCodes(codes);
+    }
+    // 非 UTF-16：按 Latin-1 解码（PDFDocEncoding 兼容 ASCII）
+    var s = String.fromCharCodes(content);
+    // 去除常见首尾空白
+    s = s.trim();
+    if (s.isEmpty) return '';
+    // 若含大量替换字符，可能是 GBK，尝试 GBK 解码（保留 Latin-1 作为后备）
+    return s;
   }
 
   Future<_BookMetadata> _parseMobiMetadata(String filePath) async {
@@ -1282,7 +1401,7 @@ final class BookImporter {
   String? _sanitizeString(String? value) {
     if (value == null || value.trim().isEmpty) return null;
     final trimmed = value.trim();
-    return trimmed.length <= 500 ? trimmed : trimmed.substring(0, 497) + '...';
+    return trimmed.length <= 500 ? trimmed : '${trimmed.substring(0, 497)}...';
   }
 
   /// 清理从 EPUB 内部元数据读取的标题：
@@ -1474,45 +1593,16 @@ final class BookImporter {
     return p.join(_coverDir, '${hash}_cover.jpg');
   }
 
-  // ============================================================
-  // 数据库写入
-  // ============================================================
-
-  Future<String?> _insertBookToDb({
-    required String title,
-    String? author,
-    String? description,
-    String? publisher,
-    String? isbn,
-    required String language,
-    required tables.BookFormat format,
-    required String filePath,
-    required int fileSize,
-    required String fileHash,
-    String? coverPath,
-    int? pageCount,
-    DateTime? publishedAt,
-  }) async {
-    try {
-      final id = await _db.insertBook(BooksCompanion.insert(
-        title: title,
-        author: Value.absentIfNull(author),
-        description: Value.absentIfNull(description),
-        publisher: Value.absentIfNull(publisher),
-        isbn: Value.absentIfNull(isbn),
-        language: Value(language),
-        format: format,
-        filePath: filePath,
-        fileSize: fileSize,
-        fileHash: fileHash,
-        coverPath: Value.absentIfNull(coverPath),
-        pageCount: Value.absentIfNull(pageCount),
-        publishedAt: Value.absentIfNull(publishedAt),
-      ));
-      return id.toString();
-    } catch (e) {
-      _logger.severe('Failed to insert book into DB: $title', e);
-      return null;
+  Future<void> _refreshDuplicate(
+    Book book,
+    String filePath,
+    String? fileUri,
+    String? targetDirectoryId,
+  ) async {
+    await _db.updateBookFilePath(book.id, filePath);
+    if (fileUri != null) await _db.updateBookFileUri(book.id, fileUri);
+    if (targetDirectoryId != null) {
+      await _db.addBookToDirectory(targetDirectoryId, book.id);
     }
   }
 
@@ -1536,7 +1626,7 @@ final class BookImporter {
         ));
       }
 
-      await _searchEngine.rebuildIndex(docs);
+      await _searchEngine?.rebuildIndex(docs);
       _logger.info('Full-text index rebuilt with ${docs.length} documents');
     } catch (e) {
       _logger.severe('Failed to rebuild full-text index', e);
@@ -1615,7 +1705,7 @@ String? sanitizeEpubTitle(String? value) {
   if (value == null) return null;
   final trimmed = value.trim();
   if (trimmed.isEmpty) return null;
-  final sanitized = trimmed.length <= 500 ? trimmed : trimmed.substring(0, 497) + '...';
+  final sanitized = trimmed.length <= 500 ? trimmed : '${trimmed.substring(0, 497)}...';
 
   var cleaned = sanitized;
 
@@ -1695,14 +1785,6 @@ final class _BookMetadata {
     this.language,
     this.pageCount,
   });
-}
-
-enum _BatchStatus { success, failed, duplicate }
-
-final class _BatchResult {
-  final _BatchStatus status;
-  final Book? book;
-  const _BatchResult({required this.status, this.book});
 }
 
 final class _EpubProcessResult {

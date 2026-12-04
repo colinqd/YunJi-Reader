@@ -1,4 +1,4 @@
-# 直接使用 D:\icon.png 作为源图，缩放到所有 Android 密度
+﻿# 直接使用 D:\icon.png 作为源图，缩放到所有 Android 密度
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 

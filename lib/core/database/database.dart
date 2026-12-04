@@ -12,16 +12,29 @@ import 'tables.dart' as tables;
 
 part 'database.g.dart';
 
+/// 导入历史的确认快照。旧记录没有会话 ID，按时间兼容分组。
+final class ImportBatch {
+  ImportBatch._(this.batchTime, this.sessionId, List<Book> books)
+      : bookIds = List.unmodifiable(books.map((book) => book.id)),
+        totalSize = books.fold(0, (sum, book) => sum + book.fileSize);
+
+  final DateTime batchTime;
+  final String? sessionId;
+  final List<String> bookIds;
+  final int totalSize;
+  int get bookCount => bookIds.length;
+}
+
 @DriftDatabase(
   tables: [
     Books,
     Directories,
-    Bookshelves,
-    BookshelfBooks,
+    DirectoryBooks,
     Tags,
     BookTags,
     Bookmarks,
     Highlights,
+    ReadingSessions,
     ScanHistory,
     ImportSessions,
     SearchCache,
@@ -29,13 +42,13 @@ part 'database.g.dart';
   ],
 )
 class AppDatabase extends _$AppDatabase {
-  AppDatabase._(QueryExecutor executor) : super(executor);
+  AppDatabase._(super.executor);
 
   /// 测试/注入用公开构造函数：直接传入 [QueryExecutor]，
   /// 绕过单例路径。测试可用 `NativeDatabase.memory()` 注入内存数据库。
   ///
   /// 生产代码仍应使用 [getInstance]。
-  AppDatabase.forExecutor(QueryExecutor executor) : super(executor);
+  AppDatabase.forExecutor(super.executor);
 
   static AppDatabase? _instance;
   static Future<AppDatabase>? _pending;
@@ -70,19 +83,87 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 5;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (Migrator m) async {
-          await m.createAll();
-        },
+        onCreate: (Migrator m) => m.createAll(),
         onUpgrade: (Migrator m, int from, int to) async {
-          if (from < 2) {
-            await m.addColumn(books, books.txtEncoding);
-          }
+          await customStatement('PRAGMA foreign_keys = OFF');
+          await transaction(() async {
+            if (from < 2) {
+              await m.addColumn(books, books.txtEncoding);
+            }
+            if (from < 3) {
+              await m.createTable(readingSessions);
+            }
+            if (from < 4) {
+              await _migrateLegacyShelves(m);
+            }
+            if (from < 5) {
+              await _repairOrphans();
+            }
+            if ((await customSelect('PRAGMA foreign_key_check').get()).isNotEmpty) {
+              throw StateError('Foreign key check failed during database migration');
+            }
+          });
         },
+        beforeOpen: (_) => customStatement('PRAGMA foreign_keys = ON'),
       );
+
+  Future<void> _migrateLegacyShelves(Migrator m) async {
+    await m.createTable(directoryBooks);
+    // 无有效目录的书架提升为根目录；使用新 UUID 避免与旧目录主键冲突。
+    final shelves = await customSelect('''
+      SELECT s.id FROM bookshelves s
+      WHERE NOT EXISTS (SELECT 1 FROM directories d WHERE d.id = s.directory_id)
+    ''').get();
+    for (final shelf in shelves) {
+      final shelfId = shelf.read<String>('id');
+      final directoryId = uuid.v4();
+      await customStatement('''
+        INSERT INTO directories (id, name, sort_order, created_at, description)
+        SELECT ?, name, sort_order, created_at, description FROM bookshelves WHERE id = ?
+      ''', [directoryId, shelfId]);
+      await customStatement(
+        'UPDATE bookshelves SET directory_id = ? WHERE id = ?',
+        [directoryId, shelfId],
+      );
+    }
+    await customStatement('''
+      INSERT INTO directory_books (directory_id, book_id, sort_order, added_at)
+      SELECT s.directory_id, bb.book_id, bb.sort_order, bb.added_at
+      FROM bookshelf_books bb
+      JOIN bookshelves s ON s.id = bb.bookshelf_id
+      JOIN books b ON b.id = bb.book_id
+      ORDER BY bb.sort_order, bb.added_at, bb.bookshelf_id
+      ON CONFLICT(directory_id, book_id) DO NOTHING
+    ''');
+    await m.deleteTable('bookshelf_books');
+    await m.deleteTable('bookshelves');
+  }
+
+  Future<void> _repairOrphans() async {
+    await customStatement('''
+      DELETE FROM directory_books
+      WHERE directory_id NOT IN (SELECT id FROM directories)
+    ''');
+    await customStatement('''
+      DELETE FROM book_tags WHERE tag_id NOT IN (SELECT id FROM tags)
+    ''');
+    for (final table in <TableInfo>[
+      directoryBooks, bookTags, bookmarks, highlights, readingSessions,
+    ]) {
+      await customStatement(
+        'DELETE FROM ${table.actualTableName} WHERE book_id NOT IN (SELECT id FROM books)',
+      );
+    }
+    // parent_id 没有声明外键。保留有数据的子目录，将其提升为根目录。
+    await customStatement('''
+      UPDATE directories SET parent_id = NULL
+      WHERE parent_id NOT IN (SELECT id FROM directories)
+    ''');
+  }
 
   // ==================== Book Queries ====================
 
@@ -139,6 +220,15 @@ class AppDatabase extends _$AppDatabase {
         .write(BooksCompanion(txtEncoding: Value(encoding)));
   }
 
+  /// 递增阅读次数(打开书籍时调用)
+  Future<void> incrementReadCount(String bookId) async {
+    final book = await getBookById(bookId);
+    if (book == null) return;
+    await (update(books)..where((b) => b.id.equals(bookId))).write(
+      BooksCompanion(readCount: Value(book.readCount + 1)),
+    );
+  }
+
   /// 切换收藏状态
   Future<void> toggleFavorite(String bookId) async {
     final book = await getBookById(bookId);
@@ -146,6 +236,29 @@ class AppDatabase extends _$AppDatabase {
     await (update(books)..where((b) => b.id.equals(bookId))).write(
       BooksCompanion(isFavorite: Value(!book.isFavorite)),
     );
+  }
+
+  Selectable<String> _classifiedBookIds() => customSelect(
+        'SELECT DISTINCT book_id FROM directory_books',
+        readsFrom: {directoryBooks},
+      ).map((row) => row.read<String>('book_id'));
+
+  Future<Set<String>> getClassifiedBookIds() async =>
+      (await _classifiedBookIds().get()).toSet();
+
+  Stream<Set<String>> watchClassifiedBookIds() =>
+      _classifiedBookIds().watch().map((ids) => ids.toSet());
+
+  Stream<List<Book>> watchUnclassifiedBooks() => (select(books)
+        ..where((b) => notExistsQuery(selectOnly(directoryBooks)
+          ..addColumns([directoryBooks.bookId])
+          ..where(directoryBooks.bookId.equalsExp(b.id)))))
+      .watch();
+
+  /// 设置收藏状态（批量场景下保证可预测的最终状态）
+  Future<void> setFavorite(String bookId, bool value) async {
+    await (update(books)..where((b) => b.id.equals(bookId)))
+        .write(BooksCompanion(isFavorite: Value(value)));
   }
 
   /// 更新书籍元数据
@@ -169,6 +282,18 @@ class AppDatabase extends _$AppDatabase {
     return (update(books)..where((b) => b.id.equals(bookId))).write(companion);
   }
 
+  /// 更新书籍文件路径（缓存文件被清理后重新缓存时使用）
+  Future<void> updateBookFilePath(String bookId, String newFilePath) {
+    return (update(books)..where((b) => b.id.equals(bookId)))
+        .write(BooksCompanion(filePath: Value(newFilePath)));
+  }
+
+  /// 更新书籍的原始 content:// URI（用于缓存失效后重新读取）
+  Future<void> updateBookFileUri(String bookId, String newFileUri) {
+    return (update(books)..where((b) => b.id.equals(bookId)))
+        .write(BooksCompanion(fileUri: Value(newFileUri)));
+  }
+
   /// 获取排序后的书籍列表
   Future<List<Book>> getSortedBooks(String sortBy, {bool ascending = true}) {
     final q = select(books);
@@ -187,58 +312,195 @@ class AppDatabase extends _$AppDatabase {
     return q.get();
   }
 
-  Future<int> deleteBook(String bookId) async {
+  Future<int> deleteBook(String bookId) => transaction(() => _deleteBook(bookId));
+
+  Future<int> _deleteBook(String bookId) async {
+    // 显式删除以通知订阅关联表的 Drift 查询；FK 仍保护其他删除路径。
     await (delete(bookmarks)..where((b) => b.bookId.equals(bookId))).go();
     await (delete(highlights)..where((h) => h.bookId.equals(bookId))).go();
     await (delete(bookTags)..where((bt) => bt.bookId.equals(bookId))).go();
-    await (delete(bookshelfBooks)..where((bb) => bb.bookId.equals(bookId))).go();
+    await (delete(directoryBooks)..where((db) => db.bookId.equals(bookId))).go();
+    await (delete(readingSessions)..where((s) => s.bookId.equals(bookId))).go();
     return (delete(books)..where((b) => b.id.equals(bookId))).go();
   }
 
-  // ==================== Bookshelf Queries ====================
+  /// 获取所有重复文件（按 fileHash 分组，返回 hash 对应的书籍列表）
+  /// 仅返回有 2 本及以上书籍的 hash 组
+  Future<Map<String, List<Book>>> getDuplicateBooks() async {
+    // 1. 查询每个 hash 的计数
+    final hashCounts = await customSelect(
+      'SELECT file_hash AS h, COUNT(*) AS cnt FROM books '
+      'WHERE file_hash IS NOT NULL GROUP BY file_hash HAVING COUNT(*) > 1',
+    ).get();
+    if (hashCounts.isEmpty) return {};
 
-  Future<List<Bookshelve>> getAllBookshelves() {
-    return (select(bookshelves)..orderBy([(b) => OrderingTerm.asc(b.sortOrder)])).get();
+    // 2. 按批次查询每个 hash 下的所有书籍
+    final result = <String, List<Book>>{};
+    for (final row in hashCounts) {
+      final hash = row.read<String>('h');
+      final bookList = await (select(books)
+            ..where((b) => b.fileHash.equals(hash))
+            ..orderBy([(b) => OrderingTerm.asc(b.addedAt)]))
+          .get();
+      result[hash] = bookList;
+    }
+    return result;
   }
 
-  Future<List<Bookshelve>> getBookshelvesByDirectory(String directoryId) {
-    return (select(bookshelves)
-          ..where((b) => b.directoryId.equals(directoryId))
-          ..orderBy([(b) => OrderingTerm.asc(b.sortOrder)]))
+  /// 新记录按持久化的会话 UUID 分组；旧记录按批次首本书的时间分组。
+  Future<List<ImportBatch>> getImportBatches() async {
+    final allBooks = await (select(books)
+          ..orderBy([(b) => OrderingTerm.desc(b.addedAt), (b) => OrderingTerm.asc(b.id)]))
         .get();
+    final sessions = <String, List<Book>>{};
+    final legacy = <List<Book>>[];
+    const gap = Duration(minutes: 10);
+    for (final book in allBooks) {
+      final sessionId = book.importSessionId;
+      if (sessionId != null) {
+        sessions.putIfAbsent(sessionId, () => []).add(book);
+      } else {
+        if (legacy.isEmpty || legacy.last.first.addedAt.difference(book.addedAt) > gap) {
+          legacy.add([]);
+        }
+        legacy.last.add(book);
+      }
+    }
+    return [
+      for (final entry in sessions.entries)
+        ImportBatch._(entry.value.first.addedAt, entry.key, entry.value),
+      for (final batch in legacy) ImportBatch._(batch.first.addedAt, null, batch),
+    ]..sort((a, b) {
+      final order = b.batchTime.compareTo(a.batchTime);
+      return order != 0 ? order : a.bookIds.first.compareTo(b.bookIds.first);
+    });
   }
 
-  Future<Bookshelve> insertBookshelf(BookshelvesCompanion bookshelf) {
-    return into(bookshelves).insertReturning(bookshelf);
+  /// 只撤销用户确认过的成员；随后添加到同一会话的书不受影响。
+  Future<List<String>> undoImportBatch(ImportBatch batch) => transaction(() async {
+        final deleted = <String>[];
+        for (final id in batch.bookIds) {
+          final book = await getBookById(id);
+          if (book != null && book.importSessionId == batch.sessionId &&
+              await _deleteBook(id) > 0) {
+            deleted.add(id);
+          }
+        }
+        return deleted;
+      });
+
+  /// 兼容旧调用方；新调用方应持有 [ImportBatch]，时间可能相同。
+  Future<List<({DateTime batchTime, int bookCount, int totalSize})>>
+      getImportHistory() async => [
+        for (final batch in await getImportBatches())
+          (batchTime: batch.batchTime, bookCount: batch.bookCount, totalSize: batch.totalSize),
+      ];
+
+  Future<List<Book>> getBooksByImportBatch(DateTime batchTime) async {
+    final batches = (await getImportBatches())
+        .where((batch) => batch.batchTime.isAtSameMomentAs(batchTime))
+        .toList();
+    // 不允许时间歧义扩大旧调用方的删除范围。
+    if (batches.length != 1) return [];
+    return (select(books)..where((b) => b.id.isIn(batches.single.bookIds))).get();
   }
 
-  Future<Bookshelve> getBookshelfById(String id) {
-    return (select(bookshelves)..where((b) => b.id.equals(id))).getSingle();
+  Future<int> deleteBooksByIds(List<String> bookIds) => transaction(() async {
+        var deleted = 0;
+        for (final id in bookIds) {
+          deleted += await _deleteBook(id);
+        }
+        return deleted;
+      });
+
+  /// 获取存储用量统计：总书籍数、总大小、按格式分组的统计
+  Future<({
+    int totalBooks,
+    int totalSize,
+    Map<int, ({int count, int size})> byFormat,
+  })> getStorageStats() async {
+    final rows = await customSelect(
+      'SELECT format AS fmt, COUNT(*) AS cnt, COALESCE(SUM(file_size), 0) AS sz '
+      'FROM books GROUP BY format ORDER BY sz DESC',
+    ).get();
+    final byFormat = <int, ({int count, int size})>{};
+    int totalBooks = 0;
+    int totalSize = 0;
+    for (final r in rows) {
+      final fmt = r.read<int>('fmt');
+      final cnt = r.read<int>('cnt');
+      final sz = r.read<int>('sz');
+      byFormat[fmt] = (count: cnt, size: sz);
+      totalBooks += cnt;
+      totalSize += sz;
+    }
+    return (totalBooks: totalBooks, totalSize: totalSize, byFormat: byFormat);
   }
 
-  Future<List<Book>> getBooksInBookshelf(String bookshelfId) {
+  // ==================== Directory Books Queries ====================
+
+  /// 获取目录中的所有书籍（单条 JOIN 查询，消除 N+1）
+  Future<List<Book>> getBooksInDirectory(String directoryId) {
     final q = select(books).join([
-      innerJoin(bookshelfBooks, bookshelfBooks.bookId.equalsExp(books.id)),
+      innerJoin(directoryBooks, directoryBooks.bookId.equalsExp(books.id)),
     ]);
-    q.where(bookshelfBooks.bookshelfId.equals(bookshelfId));
-    q.orderBy([OrderingTerm.asc(bookshelfBooks.sortOrder)]);
+    q.where(directoryBooks.directoryId.equals(directoryId));
+    q.orderBy([OrderingTerm.asc(directoryBooks.sortOrder)]);
     return q.map((row) => row.readTable(books)).get();
   }
 
-  Future<void> addBookToBookshelf(String bookshelfId, String bookId) {
-    return into(bookshelfBooks).insert(
-      BookshelfBooksCompanion(
-        bookshelfId: Value(bookshelfId),
+  /// 实时流：目录中的书籍
+  Stream<List<Book>> watchBooksInDirectory(String directoryId) {
+    final q = select(books).join([
+      innerJoin(directoryBooks, directoryBooks.bookId.equalsExp(books.id)),
+    ]);
+    q.where(directoryBooks.directoryId.equals(directoryId));
+    q.orderBy([OrderingTerm.asc(directoryBooks.sortOrder)]);
+    return q.map((row) => row.readTable(books)).watch();
+  }
+
+  /// 添加书籍到目录
+  Future<void> addBookToDirectory(String directoryId, String bookId) {
+    return into(directoryBooks).insert(
+      DirectoryBooksCompanion(
+        directoryId: Value(directoryId),
         bookId: Value(bookId),
       ),
       mode: InsertMode.insertOrIgnore,
     );
   }
 
-  Future<void> removeBookFromBookshelf(String bookshelfId, String bookId) async {
-    await (delete(bookshelfBooks)
-          ..where((bb) => bb.bookshelfId.equals(bookshelfId))
-          ..where((bb) => bb.bookId.equals(bookId))).go();
+  /// 移动所选关系，保留书籍在其他目录的关联。
+  Future<void> moveBooksToDirectory(
+    Iterable<String> bookIds, {
+    String? sourceDirectoryId,
+    required String targetDirectoryId,
+  }) async {
+    if (sourceDirectoryId == targetDirectoryId || bookIds.isEmpty) return;
+    await transaction(() async {
+      for (final id in bookIds.toSet()) {
+        await addBookToDirectory(targetDirectoryId, id);
+        if (sourceDirectoryId != null) {
+          await removeBookFromDirectory(sourceDirectoryId, id);
+        }
+      }
+    });
+  }
+
+  /// 从目录移除书籍
+  Future<void> removeBookFromDirectory(String directoryId, String bookId) async {
+    await (delete(directoryBooks)
+          ..where((db) => db.directoryId.equals(directoryId))
+          ..where((db) => db.bookId.equals(bookId))).go();
+  }
+
+  /// 获取书籍所在的目录 ID 列表
+  Future<List<String>> getDirectoriesForBook(String bookId) async {
+    final rows = await (selectOnly(directoryBooks)
+          ..addColumns([directoryBooks.directoryId])
+          ..where(directoryBooks.bookId.equals(bookId)))
+        .get();
+    return rows.map((r) => r.read(directoryBooks.directoryId)!).toList();
   }
 
   // ==================== Tag Queries ====================
@@ -254,6 +516,9 @@ class AppDatabase extends _$AppDatabase {
   Future<int> insertTag(TagsCompanion tag) {
     return into(tags).insert(tag);
   }
+
+  Future<Tag> insertTagReturning(TagsCompanion tag) =>
+      into(tags).insertReturning(tag);
 
   Future<Tag> getTagById(String id) {
     return (select(tags)..where((t) => t.id.equals(id))).getSingle();
@@ -298,6 +563,40 @@ class AppDatabase extends _$AppDatabase {
     return (select(directories)..where((d) => d.parentId.equals(parentId))).get();
   }
 
+  /// 批量获取多个目录的直接子目录数与书籍数（消除 N+1 查询）。
+  /// 返回 Map: dirId -> (childCount, bookCount)
+  Future<Map<String, (int childCount, int bookCount)>> getDirectChildStats(
+    List<String> dirIds,
+  ) async {
+    if (dirIds.isEmpty) return {};
+    final placeholders = List.filled(dirIds.length, '?').join(', ');
+    final vars = dirIds.map((id) => Variable<String>(id)).toList();
+
+    // 1. 子目录计数
+    final childRows = await customSelect(
+      'SELECT parent_id AS pid, COUNT(*) AS cnt FROM directories '
+      'WHERE parent_id IN ($placeholders) GROUP BY parent_id',
+      variables: vars,
+    ).get();
+    final childMap = <String, int>{
+      for (final r in childRows) r.read<String>('pid'): r.read<int>('cnt'),
+    };
+
+    // 2. 书籍计数（直接查 directory_books）
+    final bookRows = await customSelect(
+      'SELECT directory_id AS did, COUNT(*) AS cnt FROM directory_books '
+      'WHERE directory_id IN ($placeholders) GROUP BY directory_id',
+      variables: vars,
+    ).get();
+    final bookMap = <String, int>{
+      for (final r in bookRows) r.read<String>('did'): r.read<int>('cnt'),
+    };
+
+    return {
+      for (final id in dirIds) id: (childMap[id] ?? 0, bookMap[id] ?? 0),
+    };
+  }
+
   /// 实时流：子目录列表（任何变动自动推送）
   Stream<List<Directory>> watchChildDirectories(String parentId) {
     return (select(directories)..where((d) => d.parentId.equals(parentId))).watch();
@@ -313,27 +612,9 @@ class AppDatabase extends _$AppDatabase {
     return (select(directories)..where((d) => d.id.equals(id))).watchSingleOrNull();
   }
 
-  /// 实时流：目录下的书架
-  Stream<List<Bookshelve>> watchBookshelvesByDirectory(String directoryId) {
-    return (select(bookshelves)
-          ..where((b) => b.directoryId.equals(directoryId))
-          ..orderBy([(b) => OrderingTerm.asc(b.sortOrder)]))
-        .watch();
-  }
-
   /// 实时流：所有书籍
   Stream<List<Book>> watchAllBooks() {
     return select(books).watch();
-  }
-
-  /// 实时流：书架中的书籍
-  Stream<List<Book>> watchBooksInBookshelf(String bookshelfId) {
-    final q = select(books).join([
-      innerJoin(bookshelfBooks, bookshelfBooks.bookId.equalsExp(books.id)),
-    ]);
-    q.where(bookshelfBooks.bookshelfId.equals(bookshelfId));
-    q.orderBy([OrderingTerm.asc(bookshelfBooks.sortOrder)]);
-    return q.map((row) => row.readTable(books)).watch();
   }
 
   Future<Directory> insertDirectory(DirectoriesCompanion directory) {
@@ -349,49 +630,27 @@ class AppDatabase extends _$AppDatabase {
         .write(DirectoriesCompanion(name: Value(newName)));
   }
 
-  /// 递归删除目录及其所有子目录、子目录下的书架
-  Future<void> deleteDirectoryWithContents(String id) async {
-    // 1. 递归获取所有子目录 ID
-    final allSubDirIds = await _collectSubDirectoryIds(id);
-
-    // 2. 删除所有涉事目录下的书架（bookshelf_books 由 ON DELETE CASCADE 自动清理）
-    for (final dirId in allSubDirIds) {
-      final shelves = await getBookshelvesByDirectory(dirId);
-      for (final shelf in shelves) {
-        await (delete(bookshelfBooks)
-              ..where((b) => b.bookshelfId.equals(shelf.id)))
-            .go();
-        await (delete(bookshelves)..where((b) => b.id.equals(shelf.id))).go();
-      }
-    }
-
-    // 3. 删除目标目录下的书架
-    final targetShelves = await getBookshelvesByDirectory(id);
-    for (final shelf in targetShelves) {
-      await (delete(bookshelfBooks)
-            ..where((b) => b.bookshelfId.equals(shelf.id)))
-          .go();
-      await (delete(bookshelves)..where((b) => b.id.equals(shelf.id))).go();
-    }
-
-    // 4. 从最深到最浅删除子目录
-    for (final dirId in allSubDirIds.reversed) {
-      await (delete(directories)..where((d) => d.id.equals(dirId))).go();
-    }
-
-    // 5. 删除目标目录
-    await (delete(directories)..where((d) => d.id.equals(id))).go();
-  }
-
-  Future<List<String>> _collectSubDirectoryIds(String parentId) async {
-    final result = <String>[];
-    final children = await getChildDirectories(parentId);
-    for (final child in children) {
-      result.add(child.id);
-      result.addAll(await _collectSubDirectoryIds(child.id));
-    }
-    return result;
-  }
+  /// 在同一事务删除目录树及其关联，不删除书籍。
+  Future<void> deleteDirectoryWithContents(String id) => transaction(() async {
+        const subtree = '''
+          WITH RECURSIVE subtree(id) AS (
+            SELECT ? UNION SELECT d.id FROM directories d JOIN subtree s ON d.parent_id = s.id
+          )
+        ''';
+        // 显式通知两张表的订阅者，SQLite 的级联不会通知 Drift。
+        await customUpdate(
+          '$subtree DELETE FROM directory_books WHERE directory_id IN (SELECT id FROM subtree)',
+          variables: [Variable(id)],
+          updates: {directoryBooks},
+          updateKind: UpdateKind.delete,
+        );
+        await customUpdate(
+          '$subtree DELETE FROM directories WHERE id IN (SELECT id FROM subtree)',
+          variables: [Variable(id)],
+          updates: {directories},
+          updateKind: UpdateKind.delete,
+        );
+      });
 
   // ==================== Bookmark / Highlight Queries ====================
 
@@ -421,15 +680,24 @@ class AppDatabase extends _$AppDatabase {
     int? pageNumber,
     double position = 0.0,
     String? note,
-  }) async {
-    final id = await into(bookmarks).insert(BookmarksCompanion(
+  }) {
+    return into(bookmarks).insertReturning(BookmarksCompanion(
       bookId: Value(bookId),
       chapterTitle: Value.absentIfNull(chapterTitle),
       pageNumber: Value.absentIfNull(pageNumber),
       position: Value(position),
       note: Value.absentIfNull(note),
     ));
-    return getBookmarkById(id.toString());
+  }
+
+  /// 更新书签笔记/章节标题
+  Future<void> updateBookmark(String id, {String? note, String? chapterTitle}) {
+    return (update(bookmarks)..where((b) => b.id.equals(id))).write(
+      BookmarksCompanion(
+        note: note != null ? Value(note) : const Value.absent(),
+        chapterTitle: chapterTitle != null ? Value(chapterTitle) : const Value.absent(),
+      ),
+    );
   }
 
   Future<List<Highlight>> getHighlightsForBook(String bookId) {
@@ -461,8 +729,8 @@ class AppDatabase extends _$AppDatabase {
     double endPosition = 0.0,
     String? note,
     String color = '#FFEB3B',
-  }) async {
-    final id = await into(highlights).insert(HighlightsCompanion(
+  }) {
+    return into(highlights).insertReturning(HighlightsCompanion(
       bookId: Value(bookId),
       chapterTitle: Value.absentIfNull(chapterTitle),
       pageNumber: Value.absentIfNull(pageNumber),
@@ -472,7 +740,129 @@ class AppDatabase extends _$AppDatabase {
       note: Value.absentIfNull(note),
       color: Value(color),
     ));
-    return getHighlightById(id.toString());
+  }
+
+  /// 更新高亮笔记/颜色/文本
+  Future<void> updateHighlight(String id, {String? note, String? color, String? textContent}) {
+    return (update(highlights)..where((h) => h.id.equals(id))).write(
+      HighlightsCompanion(
+        note: note != null ? Value(note) : const Value.absent(),
+        color: color != null ? Value(color) : const Value.absent(),
+        textContent: textContent != null ? Value(textContent) : const Value.absent(),
+      ),
+    );
+  }
+
+  // ==================== Reading Session Queries ====================
+
+  /// 插入一条阅读会话,返回会话 id
+  Future<String> insertReadingSession({
+    required String bookId,
+    DateTime? startedAt,
+    int? startPage,
+  }) async {
+    final id = uuid.v4();
+    await into(readingSessions).insert(ReadingSessionsCompanion(
+      id: Value(id),
+      bookId: Value(bookId),
+      startedAt: Value(startedAt ?? DateTime.now()),
+      startPage: Value.absentIfNull(startPage),
+    ));
+    return id;
+  }
+
+  /// 结束阅读会话,记录时长和页数
+  Future<void> endReadingSession(String sessionId, {int? pagesRead, int? endPage}) {
+    final now = DateTime.now();
+    return (update(readingSessions)..where((s) => s.id.equals(sessionId))).write(
+      ReadingSessionsCompanion(
+        endedAt: Value(now),
+        pagesRead: Value.absentIfNull(pagesRead),
+        endPage: Value.absentIfNull(endPage),
+      ),
+    );
+  }
+
+  /// 按结束时间计算会话时长并更新 durationSeconds
+  Future<void> finalizeReadingSession(String sessionId) async {
+    final session = await (select(readingSessions)..where((s) => s.id.equals(sessionId))).getSingleOrNull();
+    if (session == null || session.endedAt == null) return;
+    final duration = session.endedAt!.difference(session.startedAt).inSeconds;
+    await (update(readingSessions)..where((s) => s.id.equals(sessionId))).write(
+      ReadingSessionsCompanion(durationSeconds: Value(duration)),
+    );
+  }
+
+  /// 获取指定书籍的所有阅读会话
+  Future<List<ReadingSession>> getSessionsForBook(String bookId) {
+    return (select(readingSessions)
+          ..where((s) => s.bookId.equals(bookId))
+          ..orderBy([(s) => OrderingTerm.desc(s.startedAt)]))
+        .get();
+  }
+
+  /// 获取 [start, end) 内开始的会话，午夜只计入当天。
+  Future<List<ReadingSession>> getSessionsForDateRange(DateTime start, DateTime end) {
+    return (select(readingSessions)
+          ..where((s) => s.startedAt.isBiggerOrEqualValue(start) &
+              s.startedAt.isSmallerThanValue(end))
+          ..orderBy([(s) => OrderingTerm.asc(s.startedAt)]))
+        .get();
+  }
+
+  Stream<void> watchReadingStatsChanges({bool includeBooks = true}) => customSelect(
+        includeBooks ? 'SELECT 1 /* books + sessions */' : 'SELECT 1 /* sessions */',
+        readsFrom: {if (includeBooks) books, readingSessions},
+      ).watchSingle().map<void>((_) {});
+
+  /// 获取某日的总阅读时长(秒)和总页数
+  Future<({int totalSeconds, int totalPages})> getDailyReadingStats(DateTime date) async {
+    final dayStart = DateTime(date.year, date.month, date.day);
+    final dayEnd = DateTime(date.year, date.month, date.day + 1);
+    final sessions = await getSessionsForDateRange(dayStart, dayEnd);
+    var totalSeconds = 0;
+    var totalPages = 0;
+    for (final s in sessions) {
+      totalSeconds += s.durationSeconds;
+      totalPages += s.pagesRead;
+    }
+    return (totalSeconds: totalSeconds, totalPages: totalPages);
+  }
+
+  /// 获取一周每日统计(周一到周日),返回 7 个元素的列表
+  Future<List<({DateTime date, int totalSeconds, int totalPages})>> getWeeklyReadingStats(DateTime weekStart) async {
+    final result = <({DateTime date, int totalSeconds, int totalPages})>[];
+    for (int i = 0; i < 7; i++) {
+      final day = DateTime(weekStart.year, weekStart.month, weekStart.day + i);
+      final stats = await getDailyReadingStats(day);
+      result.add((date: day, totalSeconds: stats.totalSeconds, totalPages: stats.totalPages));
+    }
+    return result;
+  }
+
+  /// 计算连续阅读天数(streak):从今天往回数连续有阅读记录的天数
+  Future<int> getReadingStreak() async {
+    var streak = 0;
+    final day = DateTime.now();
+    for (int i = 0; i < 365; i++) {
+      final checkDay = DateTime(day.year, day.month, day.day - i);
+      final stats = await getDailyReadingStats(checkDay);
+      if (stats.totalSeconds > 0) {
+        streak++;
+      } else {
+        // 今天还没阅读不算中断,从昨天开始算
+        if (i > 0) break;
+      }
+    }
+    return streak;
+  }
+
+  /// 获取总阅读时长(秒)
+  Future<int> getTotalReadingTime() async {
+    final sumExp = readingSessions.durationSeconds.sum();
+    final query = selectOnly(readingSessions)..addColumns([sumExp]);
+    final row = await query.getSingle();
+    return row.read<int>(sumExp) ?? 0;
   }
 
   // ==================== Scan / Import ====================

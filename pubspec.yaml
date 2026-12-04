@@ -4,8 +4,8 @@ version: 1.0.0
 publish_to: none
 
 environment:
-  sdk: ">=3.2.0 <4.0.0"
-  flutter: ">=3.16.0"
+  sdk: ">=3.7.0 <4.0.0"
+  flutter: ">=3.29.0"
 
 dependencies:
   flutter:
@@ -15,6 +15,7 @@ dependencies:
 
   # 数据库
   drift: ^2.15.0
+  sqlite3: 2.9.4
   sqlite3_flutter_libs: ^0.5.0
   drift_flutter: ^0.1.0
   path_provider: ^2.1.0
@@ -49,12 +50,17 @@ dependencies:
   # 音频播放
   just_audio: ^0.9.36
 
+  # 离线 TTS 语音朗读
+  flutter_tts: ^4.2.0
+
+  # 离线 OCR 文字识别（ML Kit，模型打包进 APK，无需 GMS）
+  google_mlkit_text_recognition: ^0.15.0
+
   # 工具
+  convert: 3.1.2
   uuid: ^4.2.0
   collection: ^1.18.0
   logging: ^1.2.0
-  ffi: ^2.1.0
-  ffigen: ^9.0.0
   shared_preferences: ^2.2.0
 
   # 国际化
@@ -86,5 +92,4 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
-    - assets/icons/
     - assets/default_cover.png
