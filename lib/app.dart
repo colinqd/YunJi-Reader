@@ -18,11 +18,12 @@ import 'ui/pages/stats_page.dart';
 import 'ui/theme/app_theme.dart';
 import 'state/providers.dart';
 
-final _rootNavigatorKey = GlobalKey<NavigatorState>();
+final _backHandlerKey = GlobalKey<_BackPressHandlerState>();
 
 GoRouter buildRouter() {
+  final rootNavigatorKey = GlobalKey<NavigatorState>();
   return GoRouter(
-    navigatorKey: _rootNavigatorKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/',
     routes: [
       StatefulShellRoute.indexedStack(
@@ -89,30 +90,28 @@ class AppShell extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return _BackPressHandler(navigationShell: navigationShell);
+    return _BackPressHandler(
+      key: _backHandlerKey,
+      navigationShell: navigationShell,
+    );
   }
 }
 
-class _BackPressHandler extends StatefulWidget {
+class _BackPressHandler extends ConsumerStatefulWidget {
   final StatefulNavigationShell navigationShell;
 
-  const _BackPressHandler({required this.navigationShell});
+  const _BackPressHandler({
+    super.key,
+    required this.navigationShell,
+  });
 
   @override
-  State<_BackPressHandler> createState() => _BackPressHandlerState();
+  ConsumerState<_BackPressHandler> createState() => _BackPressHandlerState();
 }
 
-class _BackPressHandlerState extends State<_BackPressHandler> {
+class _BackPressHandlerState extends ConsumerState<_BackPressHandler> {
   DateTime? _lastBackPress;
-
-  // 左滑手势识别：左滑初速度阈值（像素/秒）与最小位移阈值（像素）
-  // 同时满足「速度向左」或「位移向左且方向向左」任一条件即视为左滑
-  static const double _leftSwipeVelocityThreshold = 350.0;
-  static const double _leftSwipeDistanceThreshold = 120.0;
-
-  // 横向拖拽追踪：起点 X 与最近一次更新 X
-  double _dragStartX = 0;
-  double _dragLastX = 0;
+  bool _exitDialogOpen = false;
 
   @override
   Widget build(BuildContext context) {
@@ -125,71 +124,13 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
 
     return PopScope(
       canPop: false,
-      onPopInvokedWithResult: (didPop, _) async {
-        if (didPop) return;
-
-        final currentIndex = widget.navigationShell.currentIndex;
-        final router = GoRouter.of(context);
-
-        // 1. 搜索/设置分支 → 直接回到书架，防止 router.canPop() 误判导致退出
-        if (currentIndex != 0) {
-          widget.navigationShell.goBranch(0);
-          return;
-        }
-
-        // 2. 在书架首页，尝试 pop 当前顶层页面（reader、book detail 等）
-        if (router.canPop()) {
-          router.pop();
-          return;
-        }
-
-        if (currentIndex == 0) {
-          // 主页面（书架页）- 双击返回退出应用
-          final now = DateTime.now();
-          if (_lastBackPress != null &&
-              now.difference(_lastBackPress!) < const Duration(seconds: 2)) {
-            SystemNavigator.pop();
-            return;
-          }
-          _lastBackPress = now;
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              const SnackBar(
-                content: Text('再按一次返回键退出芸笈'),
-                duration: Duration(seconds: 2),
-              ),
-            );
-        } else {
-          // 当前在搜索或设置分支 → 回到书架
-          widget.navigationShell.goBranch(0);
-        }
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) handleBack();
       },
       child: Scaffold(
-        // 在 body 上叠加左滑手势识别，底部 NavigationBar 不参与，
-        // 避免误触退出/回退。
-        body: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onHorizontalDragStart: (details) {
-            _dragStartX = details.localPosition.dx;
-            _dragLastX = _dragStartX;
-          },
-          onHorizontalDragUpdate: (details) {
-            _dragLastX = details.localPosition.dx;
-          },
-          onHorizontalDragEnd: (details) {
-            final velocity = details.primaryVelocity ?? 0;
-            // 横向位移：负值表示向左
-            final distance = _dragLastX - _dragStartX;
-            final isLeftward = distance < 0;
-            // 判定为左滑：离手时向左初速度超过阈值，或位移足够大且方向向左
-            if (velocity <= -_leftSwipeVelocityThreshold ||
-                (isLeftward && distance <= -_leftSwipeDistanceThreshold)) {
-              _handleLeftSwipe();
-            }
-          },
-          child: widget.navigationShell,
-        ),
+        // 不再叠加全局横向拖动：系统返回手势已经会触发 PopScope，
+        // 两套识别同时执行会把一次边缘滑动计成两次返回。
+        body: widget.navigationShell,
         bottomNavigationBar: isWideScreen
             ? null
             : NavigationBar(
@@ -222,42 +163,103 @@ class _BackPressHandlerState extends State<_BackPressHandler> {
     );
   }
 
-  /// 处理左滑手势：
-  /// 1. 若当前在搜索或设置分支 → 回到书架（不检查 canPop，避免误 pop 整个 Shell 退出程序）
-  /// 2. 若当前有可弹出的页面（reader、book detail 等）→ 弹出返回上一级
-  /// 3. 若当前已在书架首页 → 退出应用
-  void _handleLeftSwipe() {
-    final currentIndex = widget.navigationShell.currentIndex;
+  /// 统一处理系统返回键和屏幕边缘返回手势。
+  Future<void> handleBack() async {
+    if (_exitDialogOpen) return;
+
     final router = GoRouter.of(context);
 
-    // 1. 搜索/设置分支 → 直接回到书架，防止 router.canPop() 误判导致退出
-    if (currentIndex != 0) {
+    // 阅读器、书籍详情、阅读设置、统计以及对话框优先返回上一层。
+    // 不能根据 URI 判断：命令式 push 产生的 ImperativeRouteMatch 仍可能显示根 URI。
+    if (router.canPop()) {
+      _lastBackPress = null;
+      // maybePop 会尊重导入等忙碌状态下的 PopScope(canPop: false)。
+      await router.routerDelegate.popRoute();
+      return;
+    }
+
+    // 搜索/设置是独立的导航分支，根页面返回书架而不是退出应用。
+    if (widget.navigationShell.currentIndex != 0) {
+      _lastBackPress = null;
       widget.navigationShell.goBranch(0);
       return;
     }
 
-    // 2. 在书架首页，尝试 pop 当前顶层页面（如 reader、book detail）
-    if (router.canPop()) {
-      router.pop();
+    // 书籍多选状态下，返回键先退出选择模式。
+    if (ref.read(selectedBooksProvider).isNotEmpty) {
+      _lastBackPress = null;
+      ref.read(selectedBooksProvider.notifier).clearSelection();
       return;
     }
 
-    // 3. 当前已在书架首页 → 双击返回退出应用
-    final now = DateTime.now();
-    if (_lastBackPress != null &&
-        now.difference(_lastBackPress!) < const Duration(seconds: 2)) {
-      SystemNavigator.pop();
+    // 书架内的目录只是 Provider 状态，不会新增路由；返回时先回上级目录。
+    final directoryId = ref.read(browsingDirectoryProvider);
+    if (directoryId != null) {
+      String? parentId;
+      final directory = ref.read(directoryByIdProvider(directoryId)).valueOrNull;
+      if (directory != null) {
+        parentId = directory.parentId;
+      } else {
+        try {
+          final db = await ref.read(dbProvider.future);
+          parentId = (await db.getDirectoryById(directoryId)).parentId;
+        } catch (_) {
+          // 目录可能已被删除；无法取得父目录时回到书架根级。
+          parentId = null;
+        }
+      }
+      if (!mounted) return;
+      _lastBackPress = null;
+      ref.read(selectedBooksProvider.notifier).clearSelection();
+      ref.read(browsingDirectoryProvider.notifier).state = parentId;
       return;
     }
-    _lastBackPress = now;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(
-          content: Text('再按一次左滑退出芸笈'),
-          duration: Duration(seconds: 2),
-        ),
-      );
+
+    final now = DateTime.now();
+    if (_lastBackPress == null ||
+        now.difference(_lastBackPress!) >= const Duration(seconds: 2)) {
+      _lastBackPress = now;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('再返回一次，确认退出芸笈'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
+
+    _lastBackPress = null;
+    await _confirmExit();
+  }
+
+  Future<void> _confirmExit() async {
+    if (_exitDialogOpen || !mounted) return;
+    _exitDialogOpen = true;
+    final shouldExit = await showDialog<bool>(
+      context: context,
+      useRootNavigator: true,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('退出芸笈？'),
+        content: const Text('确定要退出应用吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+    _exitDialogOpen = false;
+    if (shouldExit == true) {
+      await SystemNavigator.pop();
+    }
   }
 }
 
@@ -270,9 +272,37 @@ class App extends ConsumerStatefulWidget {
   ConsumerState<App> createState() => _AppState();
 }
 
-class _AppState extends ConsumerState<App> {
+class _AppState extends ConsumerState<App> with WidgetsBindingObserver {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   DateTime? _lastGoalReminder;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Future<bool> didPopRoute() async {
+    final router = widget.router;
+    if (router.canPop()) {
+      // 交给 Navigator 处理普通页面和对话框；即使 PopScope 阻止关闭，
+      // 也必须返回 true，不能让事件继续传到系统并退出 Activity。
+      await router.routerDelegate.popRoute();
+      return true;
+    }
+
+    final handler = _backHandlerKey.currentState;
+    if (handler == null) return false;
+    await handler.handleBack();
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {

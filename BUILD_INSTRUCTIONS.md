@@ -1,4 +1,4 @@
-# ReadStone Android 构建说明
+# 芸笈 Android 构建说明
 
 当前仓库只支持 Android 构建，应用最低支持 Android 7.0（API 24）。仓库没有 Windows、Linux、macOS 或 iOS runner。应用为纯 Dart 实现，无原生（Rust/FFI）构建步骤。
 

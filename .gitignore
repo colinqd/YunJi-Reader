@@ -57,6 +57,7 @@ app.*.map.json
 
 # 本地 Agent 文档、测试数据与调试产物
 /.trae/
+/.trae-html-share-packages/
 /analyze_*.txt
 /bld.txt
 /blde.txt
