@@ -15,10 +15,14 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/database/database.dart' hide Directory;
 import '../../core/platform/platform_path.dart' show PlatformPath;
+import '../../core/reader/comic_reader.dart' as comic_engine;
 import '../../core/reader/epub_reader.dart' as epub_engine;
+import '../../core/reader/fb2_reader.dart' as fb2_engine;
+import '../../core/reader/kindle_reader.dart' as kindle_engine;
 import '../../core/reader/ocr_reflow_service.dart' as ocr_service;
 import '../../core/reader/pdf_text_extractor.dart' as pdf_engine;
 import '../../core/reader/reading_position.dart';
+import '../../core/reader/reader_exception.dart';
 import '../../core/reader/tts_service.dart';
 import '../../core/reader/txt_reader.dart' as txt_engine;
 import '../../core/reader/docx_reader.dart' as docx_engine;
@@ -131,9 +135,13 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (book == null) return true;
     // OCR 重排后变为文本模式
     if (book.mode == ReaderMode.ocrReflow) return true;
+    if (book.format == BookFormat.comic) return false;
     return book.format == BookFormat.txt ||
         book.format == BookFormat.epub ||
         book.format == BookFormat.docx ||
+        book.format == BookFormat.fb2 ||
+        book.format == BookFormat.mobi ||
+        book.format == BookFormat.azw3 ||
         _supportsEncodingSwitch();
   }
 
@@ -457,6 +465,29 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             bookId: book.id,
             encoding: saved,
           );
+        case BookFormat.djvu:
+          throw const ReaderFormatException(
+            '暂不支持 DJVU 格式，请先转换为 PDF 后再导入阅读。',
+          );
+        case BookFormat.fb2:
+          readerBook = await fb2_engine.Fb2Reader.parse(
+            readPath,
+            bookId: book.id,
+          );
+        case BookFormat.comic:
+          readerBook = await comic_engine.ComicReader.parse(
+            readPath,
+            bookId: book.id,
+            title: book.title,
+            author: book.author,
+          );
+        case BookFormat.mobi:
+        case BookFormat.azw3:
+          readerBook = await kindle_engine.KindleReader.parse(
+            readPath,
+            bookId: book.id,
+            format: book.format,
+          );
         default:
           throw UnsupportedError('暂不支持 ${book.format.name} 格式的阅读');
       }
@@ -489,14 +520,23 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       setState(() => _isLoading = false);
 
       if ((readerBook.chapters.isNotEmpty ||
-          book.format == BookFormat.image || book.format == BookFormat.audio)) {
+          book.format == BookFormat.image ||
+          book.format == BookFormat.audio ||
+          book.format == BookFormat.comic)) {
         _sessionStart = _startReadingSession(db, book.id);
       }
       if (settings.autoOcrCurrentPage && _supportsOcrReflow()) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) _onOcrCurrentPageReflow(automatic: true);
         });
-      }    } catch (e, st) {
+      }
+    } on ReaderFormatException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = e.message;
+      });
+    } catch (e, st) {
       if (!mounted) return;
       setState(() {
         _isLoading = false;
@@ -691,7 +731,8 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (_readerBook == null ||
         (_readerBook!.chapters.isEmpty &&
             _readerBook!.format != BookFormat.image &&
-            _readerBook!.format != BookFormat.audio)) {
+            _readerBook!.format != BookFormat.audio &&
+            _readerBook!.format != BookFormat.comic)) {
       return Scaffold(
         backgroundColor: _backgroundColor(settings.readerTheme),
         appBar: AppBar(
@@ -861,6 +902,10 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (_readerBook!.format == BookFormat.pdf && _readerBook!.mode == ReaderMode.original) {
       return _buildPdfImageReader(context, settings);
     }
+    // 漫画：按页图片序列
+    if (_readerBook!.format == BookFormat.comic) {
+      return _buildComicReader(context, settings);
+    }
     switch (settings.pageMode) {
       case PageMode.scroll:
         return _buildScrollReader(context, settings);
@@ -921,6 +966,64 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             onNextPage: _pdfNextPage,
           );
         },
+        ),
+      ),
+    );
+  }
+
+  /// 漫画：按页图片序列，复用 _PdfPageView 的缩放/平移/双击/边缘翻页。
+  Widget _buildComicReader(BuildContext context, ReaderSettings settings) {
+    final pages = _readerBook!.pageImagePaths ?? const <String>[];
+    final cacheWidth =
+        (MediaQuery.sizeOf(context).width * MediaQuery.devicePixelRatioOf(context))
+            .round();
+    return _ToggleHolder(
+      onToggle: () {
+        if (mounted) setState(() => _showControls = !_showControls);
+      },
+      child: Listener(
+        onPointerDown: _onReaderPointerDown,
+        onPointerMove: _onReaderPointerMove,
+        onPointerUp: _onReaderPointerUp,
+        onPointerCancel: _onReaderPointerUp,
+        child: PageView.builder(
+          controller: _pageController,
+          itemCount: pages.length,
+          physics: _pinchActive ? const NeverScrollableScrollPhysics() : null,
+          onPageChanged: (page) {
+            setState(() {
+              _currentPage = page + 1;
+              _currentProgress = pages.isEmpty ? 0 : _currentPage / pages.length;
+              _sessionPages.add(_currentPage);
+              _updateCurrentChapter();
+            });
+            _debounceSaveProgress();
+          },
+          itemBuilder: (context, index) {
+            final pageNum = index + 1;
+            return _PdfPageView(
+              backgroundColor: _backgroundColor(settings.readerTheme),
+              zoomScale: settings.pageZoomLevel,
+              initialTransform: _pageTransformCache[pageNum],
+              onZoomChanged: (scale) {
+                ref.read(readerSettingsProvider.notifier).setPageZoomLevel(scale);
+              },
+              onTransformChanged: (matrix) {
+                _pageTransformCache[pageNum] = matrix;
+              },
+              onPrevPage: _pdfPrevPage,
+              onNextPage: _pdfNextPage,
+              pageContentBuilder: (context) => Image.file(
+                File(pages[index]),
+                fit: BoxFit.contain,
+                gaplessPlayback: true,
+                cacheWidth: cacheWidth,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Icon(Icons.broken_image, size: 64, color: Colors.grey),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -1070,7 +1173,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   bool get _usesTextZoom {
     final book = _readerBook;
     if (book == null) return false;
-    if (book.format == BookFormat.image || book.format == BookFormat.audio) {
+    if (book.format == BookFormat.image ||
+        book.format == BookFormat.audio ||
+        book.format == BookFormat.comic) {
       return false;
     }
     if (book.format == BookFormat.pdf && book.mode == ReaderMode.original) {
@@ -1932,6 +2037,9 @@ class _PdfPageView extends StatefulWidget {
   final Widget? child;
   final Matrix4? initialTransform;
 
+  /// 自定义页面内容（漫画等图片序列）；为空时走 PDF 位图渲染。
+  final WidgetBuilder? pageContentBuilder;
+
   const _PdfPageView({
     this.filePath,
     this.pageNumber,
@@ -1943,8 +2051,9 @@ class _PdfPageView extends StatefulWidget {
     this.onNextPage,
     this.child,
     this.initialTransform,
-  }) : assert(filePath != null || child != null,
-         'Either filePath or child must be provided');
+    this.pageContentBuilder,
+  }) : assert(filePath != null || child != null || pageContentBuilder != null,
+         'Either filePath, child or pageContentBuilder must be provided');
 
   @override
   State<_PdfPageView> createState() => _PdfPageViewState();
@@ -2195,7 +2304,8 @@ class _PdfPageViewState extends State<_PdfPageView> {
               },
               onDoubleTap: _handleDoubleTap,
               onDoubleTapDown: (details) => _doubleTapPosition = details.localPosition,
-              child: FutureBuilder<Uint8List?>(
+              child: widget.pageContentBuilder?.call(context) ??
+                  FutureBuilder<Uint8List?>(
                 future: _pageImageFuture(context),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {

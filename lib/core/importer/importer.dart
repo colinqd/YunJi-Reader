@@ -10,6 +10,10 @@ import 'package:logging/logging.dart';
 
 import '../database/database.dart';
 import '../database/tables.dart' as tables;
+import '../reader/book_file_meta.dart';
+import '../reader/comic_reader.dart' as comic_reader;
+import '../reader/fb2_reader.dart' as fb2_reader;
+import '../reader/kindle_reader.dart' as kindle_reader;
 import '../scanner/file_scanner.dart';
 import '../search/search_engine.dart';
 import '../platform/platform_path.dart';
@@ -294,6 +298,18 @@ final class BookImporter {
       _BookMetadata metadata;
       if (ext == 'epub') {
         final result = await _processEpub(filePath, hash);
+        metadata = result.metadata;
+        coverPath = result.coverPath;
+      } else if (ext == 'fb2') {
+        final result = await _processFb2(filePath, hash);
+        metadata = result.metadata;
+        coverPath = result.coverPath;
+      } else if (ext == 'cbr' || ext == 'cbz' || ext == 'cb7' || ext == 'cbt') {
+        final result = await _processComic(filePath, hash);
+        metadata = result.metadata;
+        coverPath = result.coverPath;
+      } else if (ext == 'mobi' || ext == 'azw3' || ext == 'azw') {
+        final result = await _processKindle(filePath, hash);
         metadata = result.metadata;
         coverPath = result.coverPath;
       } else {
@@ -829,6 +845,91 @@ final class BookImporter {
 
     coverPath ??= await _generateDefaultCover(filePath, hash);
     return _EpubProcessResult(metadata: metadata, coverPath: coverPath);
+  }
+
+  /// FB2：解析元数据与内嵌封面。
+  Future<_EpubProcessResult> _processFb2(String filePath, String hash) async {
+    _BookMetadata metadata;
+    String? coverPath;
+    try {
+      final meta = await fb2_reader.Fb2Reader.inspect(filePath);
+      metadata = _metadataFromFileMeta(meta, filePath);
+      coverPath = await _writeCoverFromBytes(meta.coverBytes, hash);
+    } catch (e) {
+      _logger.warning('FB2 parse failed, falling back to generic: $filePath', e);
+      metadata = await _parseGenericMetadata(filePath);
+    }
+    coverPath ??= await _generateDefaultCover(filePath, hash);
+    return _EpubProcessResult(metadata: metadata, coverPath: coverPath);
+  }
+
+  /// Kindle：读取 EXTH 元数据与封面。
+  Future<_EpubProcessResult> _processKindle(String filePath, String hash) async {
+    _BookMetadata metadata;
+    String? coverPath;
+    try {
+      final meta = await kindle_reader.KindleReader.inspect(filePath);
+      metadata = _metadataFromFileMeta(meta, filePath);
+      coverPath = await _writeCoverFromBytes(meta.coverBytes, hash);
+    } catch (e) {
+      _logger.warning('Kindle inspect failed, falling back to generic: $filePath', e);
+      metadata = await _parseGenericMetadata(filePath);
+    }
+    coverPath ??= await _generateDefaultCover(filePath, hash);
+    return _EpubProcessResult(metadata: metadata, coverPath: coverPath);
+  }
+
+  /// 漫画：读取页数并用首图生成封面。
+  Future<_EpubProcessResult> _processComic(String filePath, String hash) async {
+    _BookMetadata metadata;
+    String? coverPath;
+    try {
+      final meta = await comic_reader.ComicReader.inspect(filePath);
+      metadata = _metadataFromFileMeta(meta, filePath);
+      coverPath = await _writeCoverFromBytes(meta.coverBytes, hash);
+    } catch (e) {
+      _logger.warning('Comic inspect failed, falling back to generic: $filePath', e);
+      metadata = await _parseGenericMetadata(filePath);
+    }
+    coverPath ??= await _generateDefaultCover(filePath, hash);
+    return _EpubProcessResult(metadata: metadata, coverPath: coverPath);
+  }
+
+  /// 把解析器给出的元数据转换为内部结构，统一做标题清洗。
+  _BookMetadata _metadataFromFileMeta(BookFileMeta meta, String filePath) {
+    final fallbackTitle = _fileNameToTitle(filePath);
+    return _BookMetadata(
+      title: sanitizeEpubTitle(meta.title) ??
+          sanitizeEpubTitle(fallbackTitle) ??
+          fallbackTitle,
+      author: _sanitizeString(meta.author),
+      description: _sanitizeString(meta.description),
+      publisher: _sanitizeString(meta.publisher),
+      isbn: _sanitizeString(meta.isbn),
+      language: _sanitizeString(meta.language),
+      pageCount: meta.pageCount,
+    );
+  }
+
+  /// 将原始封面字节解码、缩放后写盘；失败返回 null 交给默认封面。
+  Future<String?> _writeCoverFromBytes(Uint8List? bytes, String hash) async {
+    if (bytes == null || bytes.isEmpty) return null;
+    final coverPath = _coverPath(hash);
+    final coverFile = File(coverPath);
+    if (await coverFile.exists()) return coverPath;
+    try {
+      final original = img.decodeImage(bytes);
+      if (original == null) return null;
+      final thumbnail = img.copyResize(original, width: 300, height: 400);
+      final jpgBytes = img.encodeJpg(thumbnail, quality: 80);
+      if (jpgBytes.isEmpty) return null;
+      await coverFile.writeAsBytes(jpgBytes, flush: true);
+      _logger.fine('Cover written: $coverPath');
+      return coverPath;
+    } catch (e) {
+      _logger.warning('Cover write failed: $e');
+      return null;
+    }
   }
 
   // ============================================================

@@ -75,6 +75,10 @@ class ReaderBook {
   final ReaderMode mode;
   final String? filePath;
 
+  /// 漫画等「图片序列」格式按阅读顺序排列的本地图片路径。
+  /// 文本/PDF 格式为 null。
+  final List<String>? pageImagePaths;
+
   const ReaderBook({
     required this.bookId,
     required this.title,
@@ -85,7 +89,11 @@ class ReaderBook {
     required this.totalPages,
     this.mode = ReaderMode.reflow,
     this.filePath,
+    this.pageImagePaths,
   });
+
+  /// 是否是按页图片序列（漫画）。
+  bool get hasPageImages => pageImagePaths?.isNotEmpty ?? false;
 
   /// 将所有章节段落展平为单一列表（用于滚动模式）
   List<ReaderParagraph> get allParagraphs {

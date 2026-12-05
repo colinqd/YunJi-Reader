@@ -38,6 +38,11 @@ dependencies:
   epubx: ^4.0.0
   archive: ^3.4.0
   xml: ^6.5.0
+  # Kindle（MOBI/AZW/AZW3）转 EPUB；GPL-3.0，使用隔离在 kindle_reader.dart
+  # 注意：不能用 0.2.x（要求 Dart ^3.8 + archive ^4，与 epubx 冲突）
+  kindle_unpack: ^0.1.1
+  # 漫画压缩包读取（ZIP/TAR/7z/RAR），MIT、纯 Dart
+  koni_archive: ^0.9.0
 
   # 图片处理（epubx 4.x 需要 image ^3.x，固定到 3.x）
   image: ^3.3.0
