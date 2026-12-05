@@ -1845,6 +1845,11 @@ class _PdfPageViewState extends State<_PdfPageView> {
   /// 导致双指缩放"松手即回弹"。手势开始时一次性确定，整个手势过程保持不变。
   bool _panLocked = false;
 
+  /// 缓存当前页的渲染任务：父页面因 OCR 进度等重建时不能重复发起渲染，
+  /// 否则页面会清空并多出一个加载圈。
+  Future<Uint8List?>? _imageFuture;
+  String? _imageKey;
+
   @override
   void initState() {
     super.initState();
@@ -1877,6 +1882,21 @@ class _PdfPageViewState extends State<_PdfPageView> {
       widget.onZoomChanged?.call(scale);
     }
     widget.onTransformChanged?.call(_transformController.value.clone());
+  }
+
+  /// 文件或页码变化时才重新渲染。
+  Future<Uint8List?> _pageImageFuture(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final key = '${widget.filePath}|${widget.pageNumber}|${width.toStringAsFixed(1)}';
+    if (_imageKey != key || _imageFuture == null) {
+      _imageKey = key;
+      _imageFuture = pdf_engine.PdfTextExtractor.renderPage(
+        widget.filePath!,
+        widget.pageNumber!,
+        width: width * 2,
+      );
+    }
+    return _imageFuture!;
   }
 
   @override
@@ -1975,11 +1995,7 @@ class _PdfPageViewState extends State<_PdfPageView> {
               onDoubleTap: _handleDoubleTap,
               onDoubleTapDown: (details) => _doubleTapPosition = details.localPosition,
               child: FutureBuilder<Uint8List?>(
-                future: pdf_engine.PdfTextExtractor.renderPage(
-                  widget.filePath!,
-                  widget.pageNumber!,
-                  width: MediaQuery.of(context).size.width * 2,
-                ),
+                future: _pageImageFuture(context),
                 builder: (context, snapshot) {
                   if (snapshot.connectionState == ConnectionState.waiting) {
                     return const Center(child: CircularProgressIndicator());

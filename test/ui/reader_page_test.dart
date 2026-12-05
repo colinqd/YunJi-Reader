@@ -132,4 +132,31 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('bottom toolbar fits a narrow width', (tester) async {
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.bottomCenter,
+            child: SizedBox(
+              width: 360,
+              child: ReaderControls(
+                position: ReaderControlsPosition.bottom,
+                progress: 0.4,
+                currentPage: 2,
+                totalPages: 101,
+                chapterTitle: '五行大义',
+                showTextControls: true,
+                onSmartCenter: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+  });
 }

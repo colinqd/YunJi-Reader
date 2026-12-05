@@ -22,6 +22,9 @@ class ZoomIndicatorBar extends StatelessWidget {
   /// 步长（拖动时的粒度，默认 0.1）
   final double step;
 
+  /// 滑动条宽度（窄屏可调小，避免底栏溢出）
+  final double sliderWidth;
+
   const ZoomIndicatorBar({
     super.key,
     required this.value,
@@ -30,6 +33,7 @@ class ZoomIndicatorBar extends StatelessWidget {
     required this.onChanged,
     this.onReset,
     this.step = 0.1,
+    this.sliderWidth = 80,
   });
 
   @override
@@ -58,7 +62,7 @@ class ZoomIndicatorBar extends StatelessWidget {
           ),
           // Slider 指示条
           SizedBox(
-            width: 80,
+            width: sliderWidth,
             child: SliderTheme(
               data: SliderTheme.of(context).copyWith(
                 trackHeight: 2,

@@ -210,70 +210,77 @@ class ReaderControls extends ConsumerWidget {
                 ),
               ),
             ),
-          SizedBox(
-            height: 28,
-            child: Row(
-              children: [
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    chapterTitle ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                      fontSize: 11,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              // 窄屏收窄缩放滑条，并隐藏次要的居中按钮，避免底栏横向溢出。
+              final compact = constraints.maxWidth < 420;
+              final sliderWidth = compact ? 48.0 : 80.0;
+              return SizedBox(
+                height: 28,
+                child: Row(
+                  children: [
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Text(
+                        chapterTitle ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                          fontSize: 11,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (currentPage != null && totalPages != null)
+                      Text(
+                        '$currentPage / $totalPages',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
+                          fontSize: 11,
+                        ),
+                      ),
+                    const SizedBox(width: 8),
+                    if (onSmartCenter != null && !compact) ...[
+                      InkWell(
+                        onTap: onSmartCenter,
+                        child: Icon(
+                          smartCenterEnabled ? Icons.center_focus_strong : Icons.center_focus_weak,
+                          size: 16,
+                          color: smartCenterEnabled
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    if (showTextControls) ...[
+                      ZoomIndicatorBar(
+                        value: settings.zoomLevel,
+                        min: 0.5,
+                        max: 3.0,
+                        sliderWidth: sliderWidth,
+                        onChanged: (v) => ref.read(readerSettingsProvider.notifier).setZoomLevel(v),
+                        onReset: () => ref.read(readerSettingsProvider.notifier).setZoomLevel(1.0),
+                      ),
+                      const SizedBox(width: 8),
+                      _buildFontSizeControl(context, theme, settings, ref),
+                    ] else ...[
+                      ZoomIndicatorBar(
+                        value: pageZoomScale,
+                        min: 0.5,
+                        max: 5.0,
+                        step: 0.2,
+                        sliderWidth: sliderWidth,
+                        onChanged: (v) => ref.read(readerSettingsProvider.notifier).setPageZoomLevel(v),
+                        onReset: () => ref.read(readerSettingsProvider.notifier).setPageZoomLevel(1.0),
+                      ),
+                      const SizedBox(width: 8),
+                      _buildPageFontSizeControl(context, theme, ref),
+                    ],
+                  ],
                 ),
-                if (currentPage != null && totalPages != null)
-                  Text(
-                    '$currentPage / $totalPages',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurface.withValues(alpha: 0.6),
-                      fontSize: 11,
-                    ),
-                  ),
-                const SizedBox(width: 8),
-                if (onSmartCenter != null) ...[
-                  InkWell(
-                    onTap: onSmartCenter,
-                    child: Icon(
-                      smartCenterEnabled ? Icons.center_focus_strong : Icons.center_focus_weak,
-                      size: 16,
-                      color: smartCenterEnabled
-                          ? theme.colorScheme.primary
-                          : theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                ],
-                if (showTextControls) ...[
-                  ZoomIndicatorBar(
-                    value: settings.zoomLevel,
-                    min: 0.5,
-                    max: 3.0,
-                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).setZoomLevel(v),
-                    onReset: () => ref.read(readerSettingsProvider.notifier).setZoomLevel(1.0),
-                  ),
-                  const SizedBox(width: 8),
-                  _buildFontSizeControl(context, theme, settings, ref),
-                  const SizedBox(width: 8),
-                ] else ...[
-                  ZoomIndicatorBar(
-                    value: pageZoomScale,
-                    min: 0.5,
-                    max: 5.0,
-                    step: 0.2,
-                    onChanged: (v) => ref.read(readerSettingsProvider.notifier).setPageZoomLevel(v),
-                    onReset: () => ref.read(readerSettingsProvider.notifier).setPageZoomLevel(1.0),
-                  ),
-                  const SizedBox(width: 8),
-                  _buildPageFontSizeControl(context, theme, ref),
-                  const SizedBox(width: 8),
-                ],
-              ],
-            ),
+              );
+            },
           ),
         ],
       ),
