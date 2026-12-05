@@ -78,6 +78,24 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   /// 双指缩放开始时的基准 zoomLevel（避免缩放过程跳跃）
   double _baseZoomLevel = 1.0;
 
+  /// 当前按在阅读内容上的手指位置（指针 id -> 全局坐标）。
+  ///
+  /// 双指缩放不走 GestureDetector 的手势竞技场：PageView/ScrollView 的水平/垂直
+  /// 拖动识别器会先抢走第一根手指，导致缩放手势只能拿到一根手指而失效。
+  /// 这里用 Listener 直接统计每根手指并手算缩放，彻底绕开竞技场。
+  final Map<int, Offset> _readerPointers = {};
+
+  /// 双指按下时的初始两指间距；>0 表示正在缩放。
+  double _pinchStartDistance = 0;
+
+  /// 多指手势进行中：保持翻页/滚动禁用，直到所有手指抬起。
+  bool _pinchActive = false;
+
+  /// 缩放过程中节流应用，避免每帧重排整页文字。
+  DateTime _lastZoomApplied = DateTime.fromMillisecondsSinceEpoch(0);
+  double _pendingZoom = 1.0;
+  bool _scaleUpdated = false;
+
   /// OCR 单页识别结果缓存：页码 -> 章节内容
   final Map<int, ReaderChapter> _ocrPageCache = {};
   /// 当前 OCR 缓存对应的去水印配置；配置变化时缓存失效。
@@ -858,9 +876,15 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       onToggle: () {
         if (mounted) setState(() => _showControls = !_showControls);
       },
-      child: PageView.builder(
-        controller: _pageController,
-        itemCount: _readerBook!.totalPages,
+      child: Listener(
+        onPointerDown: _onReaderPointerDown,
+        onPointerMove: _onReaderPointerMove,
+        onPointerUp: _onReaderPointerUp,
+        onPointerCancel: _onReaderPointerUp,
+        child: PageView.builder(
+          controller: _pageController,
+          itemCount: _readerBook!.totalPages,
+          physics: _pinchActive ? const NeverScrollableScrollPhysics() : null,
         onPageChanged: (page) {
           setState(() {
             _currentPage = page + 1;
@@ -897,6 +921,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
             onNextPage: _pdfNextPage,
           );
         },
+        ),
       ),
     );
   }
@@ -936,7 +961,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 right: 0,
               ),
               child: SingleChildScrollView(
-                physics: const BouncingScrollPhysics(),
+                physics: _pinchActive
+                    ? const NeverScrollableScrollPhysics()
+                    : const BouncingScrollPhysics(),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: chapter.paragraphs
@@ -955,7 +982,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     // 优先使用 OCR 识别结果（图片格式仅 1 页）
     if (_ocrPageCache.containsKey(1)) {
       final chapter = _ocrPageCache[1]!;
-      return _buildOcrPageView(context, settings, chapter);
+      // 统计手指数，双指按下时禁用 OCR 页内部滚动，避免抢走缩放手势。
+      return Listener(
+        onPointerDown: _onReaderPointerDown,
+        onPointerMove: _onReaderPointerMove,
+        onPointerUp: _onReaderPointerUp,
+        onPointerCancel: _onReaderPointerUp,
+        child: _buildOcrPageView(context, settings, chapter),
+      );
     }
     return _ToggleHolder(
       onToggle: () {
@@ -996,38 +1030,111 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       });
     }
 
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTap: () => setState(() => _showControls = !_showControls),
-      onScaleStart: (_) => _baseZoomLevel = settings.zoomLevel,
-      onScaleUpdate: _scaleText,
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: SizedBox(
-          width: _textWidth(context, settings),
-          child: CustomScrollView(
-            controller: _scrollController,
-            slivers: [
-              SliverPadding(
-                padding: _textPadding(context, settings),
-                sliver: SliverList.builder(
-                  key: _scrollSliverKey,
-                  itemCount: allParagraphs.length,
-                  itemBuilder: (context, index) =>
-                      _buildParagraph(context, settings, allParagraphs[index]),
+    return Listener(
+      onPointerDown: _onReaderPointerDown,
+      onPointerMove: _onReaderPointerMove,
+      onPointerUp: _onReaderPointerUp,
+      onPointerCancel: _onReaderPointerUp,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => setState(() => _showControls = !_showControls),
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: SizedBox(
+            width: _textWidth(context, settings),
+            child: CustomScrollView(
+              controller: _scrollController,
+              physics: _pinchActive
+                  ? const NeverScrollableScrollPhysics()
+                  : null,
+              slivers: [
+                SliverPadding(
+                  padding: _textPadding(context, settings),
+                  sliver: SliverList.builder(
+                    key: _scrollSliverKey,
+                    itemCount: allParagraphs.length,
+                    itemBuilder: (context, index) =>
+                        _buildParagraph(context, settings, allParagraphs[index]),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  void _scaleText(ScaleUpdateDetails details) {
-    if (details.pointerCount < 2) return;
-    final zoom = (_baseZoomLevel * details.scale).clamp(0.5, 3.0);
-    ref.read(readerSettingsProvider.notifier).setZoomLevel(zoom);
+  /// 当前内容是否使用「字号缩放」（EPUB/TXT/DOCX 及 OCR 重排后的文本）。
+  /// PDF 原页、图片由 _PdfPageView 内部按「页面缩放」处理，不走这里。
+  bool get _usesTextZoom {
+    final book = _readerBook;
+    if (book == null) return false;
+    if (book.format == BookFormat.image || book.format == BookFormat.audio) {
+      return false;
+    }
+    if (book.format == BookFormat.pdf && book.mode == ReaderMode.original) {
+      return false;
+    }
+    return true;
+  }
+
+  void _onReaderPointerDown(PointerDownEvent event) {
+    _readerPointers[event.pointer] = event.position;
+    if (_readerPointers.length >= 2) {
+      if (!_pinchActive) {
+        _pinchActive = true;
+        setState(() {});
+      }
+      if (_pinchStartDistance == 0) {
+        _pinchStartDistance = _pointerDistance();
+        _baseZoomLevel = ref.read(readerSettingsProvider).zoomLevel;
+        _pendingZoom = _baseZoomLevel;
+        _scaleUpdated = false;
+        _lastZoomApplied = DateTime.fromMillisecondsSinceEpoch(0);
+      }
+    }
+  }
+
+  void _onReaderPointerMove(PointerMoveEvent event) {
+    if (!_readerPointers.containsKey(event.pointer)) return;
+    _readerPointers[event.pointer] = event.position;
+    if (!_usesTextZoom) return;
+    if (_readerPointers.length < 2 || _pinchStartDistance <= 0) return;
+    final distance = _pointerDistance();
+    if (!distance.isFinite || distance <= 0) return;
+    _pendingZoom =
+        (_baseZoomLevel * (distance / _pinchStartDistance)).clamp(0.5, 3.0);
+    _scaleUpdated = true;
+    // 约 25fps 应用一次，避免每帧整页重排造成卡顿。
+    final now = DateTime.now();
+    if (now.difference(_lastZoomApplied) < const Duration(milliseconds: 40)) {
+      return;
+    }
+    _lastZoomApplied = now;
+    ref.read(readerSettingsProvider.notifier).setZoomLevelLive(_pendingZoom);
+  }
+
+  void _onReaderPointerUp(PointerEvent event) {
+    _readerPointers.remove(event.pointer);
+    // 仍有至少两指，保持缩放状态。
+    if (_readerPointers.length >= 2) return;
+    if (!_pinchActive) return;
+    final applied = _scaleUpdated;
+    _pinchActive = false;
+    _pinchStartDistance = 0;
+    _scaleUpdated = false;
+    setState(() {});
+    // 手势结束后写入最终值并持久化。
+    if (applied && _usesTextZoom) {
+      ref.read(readerSettingsProvider.notifier).setZoomLevel(_pendingZoom);
+    }
+  }
+
+  double _pointerDistance() {
+    if (_readerPointers.length < 2) return 0;
+    final points = _readerPointers.values.toList(growable: false);
+    return (points[0] - points[1]).distance;
   }
 
   double _textWidth(BuildContext context, ReaderSettings settings) {
@@ -1058,51 +1165,61 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         }
       });
     }
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTap: () => setState(() => _showControls = !_showControls),
-      onScaleStart: (_) => _baseZoomLevel = settings.zoomLevel,
-      onScaleUpdate: _scaleText,
-      child: PageView.builder(
-        controller: _pageController,
-        itemCount: pageCount,
-        onPageChanged: (page) {
-          if (!_hasInitialPositioned) return;
-          setState(() {
-            _currentPage = page + 1;
-            final start = page * paragraphsPerPage;
-            final retainsAnchor = _visibleParagraph >= start &&
-                _visibleParagraph < start + paragraphsPerPage;
-            if (!retainsAnchor) _visibleParagraph = start;
-            _currentProgress = paragraphProgress(_visibleParagraph, _paragraphs.length);
-            _sessionPages.add(_currentPage);
-            _updateCurrentChapter();
-          });
-          _debounceSaveProgress();
-        },
-        itemBuilder: (context, pageIndex) {
-          final start = pageIndex * paragraphsPerPage;
-          final end = (start + paragraphsPerPage).clamp(0, _paragraphs.length);
-          return Center(
-            child: SizedBox(
-              width: _textWidth(context, settings),
-              child: ColoredBox(
-                color: _backgroundColor(settings.readerTheme),
-                child: SingleChildScrollView(
-                  padding: _textPadding(context, settings),
-                  physics: const BouncingScrollPhysics(),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var index = start; index < end; index++)
-                        _buildParagraph(context, settings, _paragraphs[index]),
-                    ],
+    return Listener(
+      onPointerDown: _onReaderPointerDown,
+      onPointerMove: _onReaderPointerMove,
+      onPointerUp: _onReaderPointerUp,
+      onPointerCancel: _onReaderPointerUp,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => setState(() => _showControls = !_showControls),
+        child: PageView.builder(
+          controller: _pageController,
+          physics: _pinchActive ? const NeverScrollableScrollPhysics() : null,
+          itemCount: pageCount,
+          onPageChanged: (page) {
+            if (!_hasInitialPositioned) return;
+            setState(() {
+              _currentPage = page + 1;
+              final start = page * paragraphsPerPage;
+              final retainsAnchor = _visibleParagraph >= start &&
+                  _visibleParagraph < start + paragraphsPerPage;
+              if (!retainsAnchor) _visibleParagraph = start;
+              _currentProgress =
+                  paragraphProgress(_visibleParagraph, _paragraphs.length);
+              _sessionPages.add(_currentPage);
+              _updateCurrentChapter();
+            });
+            _debounceSaveProgress();
+          },
+          itemBuilder: (context, pageIndex) {
+            final start = pageIndex * paragraphsPerPage;
+            final end =
+                (start + paragraphsPerPage).clamp(0, _paragraphs.length);
+            return Center(
+              child: SizedBox(
+                width: _textWidth(context, settings),
+                child: ColoredBox(
+                  color: _backgroundColor(settings.readerTheme),
+                  child: SingleChildScrollView(
+                    padding: _textPadding(context, settings),
+                    physics: _pinchActive
+                        ? const NeverScrollableScrollPhysics()
+                        : const BouncingScrollPhysics(),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (var index = start; index < end; index++)
+                          _buildParagraph(
+                              context, settings, _paragraphs[index]),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -1838,6 +1955,16 @@ class _PdfPageViewState extends State<_PdfPageView> {
   Offset? _doubleTapPosition;
   Offset? _tapDownPosition;
 
+  /// 手算双指缩放：当前手指位置与手势起始信息。
+  ///
+  /// 与文本缩放同样的原因：InteractiveViewer 内置的缩放手势会和外层 PageView 的
+  /// 水平拖动争抢第一根手指，导致只拿到一指而失效。这里改为用 Listener 直接读取
+  /// 两根手指的位置并手算矩阵，绕开手势竞技场。
+  final Map<int, Offset> _pointers = {};
+  double _pinchStartDistance = 0;
+  Matrix4 _pinchBaseMatrix = Matrix4.identity();
+  bool _manualPinching = false;
+
   /// 是否正在进行缩放/拖动手势。
   ///
   /// 手势进行中禁止依据外部 [Widget.zoomScale] 回写重置 transform：
@@ -1877,18 +2004,78 @@ class _PdfPageViewState extends State<_PdfPageView> {
   }
 
   void _onInteractionStart(_) {
+    if (_manualPinching) return;
     _isInteracting = true;
     // 手势开始时锁定 panEnabled，避免手势中途切换导致中断
     _panLocked = _transformController.value.getMaxScaleOnAxis() > 1.05;
   }
 
   void _onInteractionEnd(_) {
+    if (_manualPinching) return;
     _isInteracting = false;
     final scale = _transformController.value.getMaxScaleOnAxis();
     if ((scale - widget.zoomScale).abs() > 0.01) {
       widget.onZoomChanged?.call(scale);
     }
     widget.onTransformChanged?.call(_transformController.value.clone());
+  }
+
+  void _handlePointerDown(PointerDownEvent event) {
+    _pointers[event.pointer] = event.localPosition;
+    if (_pointers.length < 2 || _manualPinching) return;
+    _manualPinching = true;
+    _isInteracting = true;
+    _pinchStartDistance = _pinchDistance();
+    _pinchBaseMatrix = _transformController.value.clone();
+    setState(() {});
+  }
+
+  void _handlePointerMove(PointerMoveEvent event) {
+    if (!_pointers.containsKey(event.pointer)) return;
+    _pointers[event.pointer] = event.localPosition;
+    if (!_manualPinching ||
+        _pointers.length < 2 ||
+        _pinchStartDistance <= 0) {
+      return;
+    }
+    final distance = _pinchDistance();
+    if (!distance.isFinite || distance <= 0) return;
+    final focal = _pinchFocal();
+    final baseScale = _pinchBaseMatrix.getMaxScaleOnAxis();
+    final targetScale =
+        (baseScale * (distance / _pinchStartDistance)).clamp(0.5, 5.0);
+    final factor = targetScale / baseScale;
+    // 以两指中点为锚点，在起始矩阵基础上缩放：M' = T(F)·S(f)·T(-F)·M。
+    _transformController.value = Matrix4.identity()
+      ..translate(focal.dx, focal.dy)
+      ..scale(factor)
+      ..translate(-focal.dx, -focal.dy)
+      ..multiply(_pinchBaseMatrix);
+  }
+
+  void _handlePointerUp(PointerEvent event) {
+    _pointers.remove(event.pointer);
+    if (_pointers.length >= 2 || !_manualPinching) return;
+    _manualPinching = false;
+    _pinchStartDistance = 0;
+    _isInteracting = false;
+    final scale = _transformController.value.getMaxScaleOnAxis();
+    if ((scale - widget.zoomScale).abs() > 0.01) {
+      widget.onZoomChanged?.call(scale);
+    }
+    widget.onTransformChanged?.call(_transformController.value.clone());
+    setState(() {});
+  }
+
+  double _pinchDistance() {
+    if (_pointers.length < 2) return 0;
+    final points = _pointers.values.toList(growable: false);
+    return (points[0] - points[1]).distance;
+  }
+
+  Offset _pinchFocal() {
+    final points = _pointers.values.toList(growable: false);
+    return (points[0] + points[1]) / 2;
   }
 
   /// 文件或页码变化时才重新渲染。
@@ -1954,19 +2141,26 @@ class _PdfPageViewState extends State<_PdfPageView> {
       // 用 AnimatedBuilder 监听缩放变化，动态切换 panEnabled：
       // 未放大时禁用 pan，让外层 PageView 能响应水平滑动翻页；
       // 放大时启用 pan，可平移内容，配合边缘点击翻页。
-      child: AnimatedBuilder(
-        animation: _transformController,
-        builder: (context, child) {
+      child: Listener(
+        onPointerDown: _handlePointerDown,
+        onPointerMove: _handlePointerMove,
+        onPointerUp: _handlePointerUp,
+        onPointerCancel: _handlePointerUp,
+        child: AnimatedBuilder(
+          animation: _transformController,
+          builder: (context, child) {
           // 手势进行中用锁定的值，避免 panEnabled 中途切换导致手势中断；
           // 非手势时用实时 scale（供双击放大后立即生效拖动）
           final scale = _transformController.value.getMaxScaleOnAxis();
-          final effectivePan =
-              _isInteracting ? _panLocked : scale > 1.05;
+          // 手算双指缩放期间强制关闭 pan，避免 InteractiveViewer 参与手势。
+          final effectivePan = !_manualPinching &&
+              (_isInteracting ? _panLocked : scale > 1.05);
           return InteractiveViewer(
             transformationController: _transformController,
             minScale: 0.5,
             maxScale: 5.0,
-            scaleEnabled: true,
+            // 缩放改由外层 Listener 手算，避免与外层 PageView 争夺手指。
+            scaleEnabled: false,
             // 未放大时禁用 pan，让外层 PageView 能响应水平滑动翻页；
             // 放大时启用 pan，支持单指拖动，配合边缘点击翻页。
             panEnabled: effectivePan,
@@ -2030,6 +2224,7 @@ class _PdfPageViewState extends State<_PdfPageView> {
                 },
               ),
             ),
+          ),
       ),
     );
   }

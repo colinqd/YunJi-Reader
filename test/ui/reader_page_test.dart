@@ -136,6 +136,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('two finger pinch increases text zoom level', (tester) async {
+    await pumpReader(tester);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(ReaderPage)),
+      listen: false,
+    );
+    expect(container.read(readerSettingsProvider).zoomLevel, 1.0);
+
+    // 双指从中心向两侧张开，应放大字号（zoomLevel 增大）。
+    final center = tester.getCenter(find.byType(PageView));
+    final first = await tester.startGesture(center - const Offset(40, 0));
+    final second = await tester.startGesture(center + const Offset(40, 0));
+    await tester.pump();
+
+    for (var i = 0; i < 6; i++) {
+      await first.moveBy(const Offset(-8, 0));
+      await second.moveBy(const Offset(8, 0));
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+    await first.up();
+    await second.up();
+    await tester.pumpAndSettle();
+
+    expect(container.read(readerSettingsProvider).zoomLevel, greaterThan(1.0));
+  });
+
   testWidgets('bottom toolbar fits a narrow width', (tester) async {
     await tester.pumpWidget(ProviderScope(
       child: MaterialApp(

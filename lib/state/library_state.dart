@@ -369,6 +369,11 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
     _saveSettings();
   }
 
+  /// 手势缩放过程中的实时更新：只改内存状态，不逐帧写偏好。
+  void setZoomLevelLive(double level) {
+    state = state.copyWith(zoomLevel: level.clamp(0.5, 3.0));
+  }
+
   void setPageZoomLevel(double level) {
     state = state.copyWith(pageZoomLevel: level.clamp(0.5, 5.0));
     _saveSettings();
