@@ -1,5 +1,7 @@
 # 🚀 ReadStone 下一步操作指南
 
+> **历史资料提示**：本文是早期开发待办，包含过时的 Windows 和 Rust FFI 内容。当前应用名为「芸笈」，最新状态以 [README](README.md)、[v1.0.0 更新说明](docs/release-v1.0.0.md) 和源码为准。
+
 ## ✅ 已完成的工作
 
 - ✅ Puro (Flutter SDK 管理工具) 已成功安装！

@@ -1,5 +1,7 @@
 # ReadStone 电子书阅读器 - 项目完整总结与构建指南
 
+> **历史资料提示**：ReadStone 是「芸笈」的旧暂定名。本文包含早期 Windows、Rust FFI 和“已全部完成”等过时描述，不能作为当前构建或验收依据。最新说明以 [README](README.md) 和 [Android 构建说明](BUILD_INSTRUCTIONS.md) 为准。
+
 ## ✅ 项目已完全准备好！
 
 您的 ReadStone 电子书阅读器项目已经 100% 完成，所有代码已经编写、修复和验证。

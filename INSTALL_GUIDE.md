@@ -1,5 +1,7 @@
 # Flutter SDK 安装指南
 
+> **历史资料提示**：本文是早期环境安装记录，其中部分路径和步骤已过时。当前应用名为「芸笈」，构建、测试与签名请以 [Android 构建说明](BUILD_INSTRUCTIONS.md) 为准。
+
 ## 📦 方法一：使用 Puro（推荐）
 
 Puro 是一个 Flutter SDK 版本管理工具，可以轻松安装和切换不同的 Flutter 版本。

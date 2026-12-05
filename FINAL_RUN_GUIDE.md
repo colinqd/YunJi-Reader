@@ -1,5 +1,7 @@
 # ReadStone - Final Build Guide
 
+> **历史资料提示**：本文中的 Windows 可执行文件等内容已过时。当前应用名为「芸笈」，仅支持 Android 构建；请参阅 [README](README.md) 与 [Android 构建说明](BUILD_INSTRUCTIONS.md)。
+
 ## 🎯 What's Happening Right Now
 
 Flutter SDK is currently being downloaded and installed into your project folder!
