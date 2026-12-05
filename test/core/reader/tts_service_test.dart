@@ -84,6 +84,33 @@ void main() {
     );
   });
 
+  test('changing rate while playing restarts the current paragraph', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return 1;
+    });
+    final service = TtsService();
+    addTearDown(service.dispose);
+    service.setContent(['第一段', '第二段']);
+
+    expect(await service.speak(), isTrue);
+    final speaksBefore = calls.where((call) => call.method == 'speak').length;
+
+    await service.setRate(0.8);
+
+    expect(service.state, TtsState.playing);
+    expect(service.currentParagraphIndex, 0);
+    final speaks = calls.where((call) => call.method == 'speak').toList();
+    expect(speaks.length, speaksBefore + 1);
+    final arguments = speaks.last.arguments;
+    expect(arguments is Map ? arguments['text'] : arguments, '第一段');
+    expect(
+      calls.where((call) => call.method == 'setSpeechRate').last.arguments,
+      0.8,
+    );
+  });
+
   test('preview ends without advancing paragraphs or turning pages', () async {
     messenger.setMockMethodCallHandler(channel, (call) async => 1);
     final service = TtsService();

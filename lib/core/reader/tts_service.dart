@@ -66,6 +66,12 @@ class TtsService extends ChangeNotifier {
   /// 是否正在试听（试听结束不得触发翻页）
   bool _previewing = false;
 
+  /// 试听文本，用于调整语速后即时重放
+  String? _lastPreviewText;
+
+  /// 语速调整时的重启次数；重启期间忽略旧朗读的完成/取消回调
+  int _restarting = 0;
+
   String? _preferredEngine;
   String? _preferredVoiceName;
   String? _preferredVoiceLocale;
@@ -97,6 +103,8 @@ class TtsService extends ChangeNotifier {
 
     _flutterTts.setCompletionHandler(() {
       if (_disposed || _state != TtsState.playing) return;
+      // 语速调整会主动停止并重读当前段落，忽略旧朗读的完成事件。
+      if (_restarting > 0) return;
       if (_previewing) {
         // 试听结束：不推进段落、不触发翻页。
         _previewing = false;
@@ -119,6 +127,8 @@ class TtsService extends ChangeNotifier {
 
     _flutterTts.setCancelHandler(() {
       if (_disposed) return;
+      // 语速调整时的主动停止不属于用户取消。
+      if (_restarting > 0) return;
       _previewing = false;
       _state = TtsState.stopped;
       onStateChanged?.call(_state);
@@ -268,6 +278,7 @@ class TtsService extends ChangeNotifier {
 
   /// 试听指定文本：复用同一引擎配置，但结束后不推进段落、不翻页。
   Future<bool> preview(String text) async {
+    _lastPreviewText = text;
     await stop();
     final session = _session;
     _previewing = true;
@@ -371,9 +382,42 @@ class TtsService extends ChangeNotifier {
 
   /// 设置语速 (0.0 - 1.0)
   Future<void> setRate(double rate) async {
-    _rate = rate.clamp(0.3, 1.0);
+    final value = rate.clamp(0.3, 1.0);
+    if ((value - _rate).abs() < 0.001) return;
+    _rate = value;
     _configDirty = true;
-    await _flutterTts.setSpeechRate(_rate);
+    try {
+      await _flutterTts.setSpeechRate(_rate);
+    } catch (_) {
+      // 语速下发失败不阻断后续重读。
+    }
+    if (_disposed) return;
+
+    // 试听中：用新语速立即重放试听文本。
+    if (_previewing && _lastPreviewText != null) {
+      await preview(_lastPreviewText!);
+      return;
+    }
+
+    // 阅读中：系统语速只对下一次朗读生效，因此停止后用新语速重读当前段落。
+    if (_state != TtsState.playing) return;
+    final index = _currentParagraphIndex;
+    final session = ++_session;
+    _restarting++;
+    try {
+      try {
+        await _flutterTts.stop();
+      } catch (_) {}
+      // 等平台取消回调到达，避免它把重读后的状态改回停止。
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+      if (_disposed || session != _session) return;
+      _currentParagraphIndex = index;
+      _state = TtsState.playing;
+      notifyListeners();
+      await _speakCurrent(session);
+    } finally {
+      _restarting--;
+    }
   }
 
   /// 设置语言
