@@ -75,10 +75,10 @@ class ReaderControls extends ConsumerWidget {
     if (position == ReaderControlsPosition.bottom) {
       return _buildBottomBar(context, theme, settings, ref, l10n);
     }
-    return _buildTopBar(context, theme, settings, ref, l10n);
+    return _buildTopBar(context, theme, settings, l10n);
   }
 
-  Widget _buildTopBar(BuildContext context, ThemeData theme, ReaderSettings settings, WidgetRef ref, AppLocalizations l10n) {
+  Widget _buildTopBar(BuildContext context, ThemeData theme, ReaderSettings settings, AppLocalizations l10n) {
     return Container(
       height: 56 + MediaQuery.of(context).padding.top,
       padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
@@ -117,14 +117,12 @@ class ReaderControls extends ConsumerWidget {
             onPressed: onBookmark,
             tooltip: l10n.readerAddBookmark,
           ),
-          if (onTtsToggle != null) ...[
+          if (onTtsToggle != null)
             IconButton(
               icon: Icon(isTtsPlaying ? Icons.pause_circle_filled : Icons.play_circle_outline),
               onPressed: onTtsToggle,
               tooltip: '语音朗读',
             ),
-            _buildTtsRateButton(theme, settings, ref, l10n),
-          ],
           if (onOcrReflow != null)
             IconButton(
               icon: const Icon(Icons.text_snippet_outlined),
@@ -282,51 +280,6 @@ class ReaderControls extends ConsumerWidget {
     );
   }
 
-  /// 阅读页内快速调整朗读语速（显示为系统倍数）
-  Widget _buildTtsRateButton(
-    ThemeData theme,
-    ReaderSettings settings,
-    WidgetRef ref,
-    AppLocalizations l10n,
-  ) {
-    const presets = <double>[0.3, 0.4, 0.5, 0.65, 0.8, 1.0];
-    final current = settings.ttsSpeechRate;
-    return PopupMenuButton<double>(
-      tooltip: l10n.readerTtsSpeechRate,
-      onSelected: (value) {
-        ref.read(readerSettingsProvider.notifier).setTtsSpeechRate(value);
-        // 同步到共享服务，下一次朗读立即使用新语速。
-        unawaited(ref.read(ttsServiceProvider).setRate(value));
-      },
-      itemBuilder: (context) => presets
-          .map((value) => PopupMenuItem<double>(
-                value: value,
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: 56,
-                      child: Text('${(value * 2).toStringAsFixed(1)}×'),
-                    ),
-                    if ((current - value).abs() < 0.001)
-                      Icon(Icons.check, size: 18, color: theme.colorScheme.primary),
-                  ],
-                ),
-              ))
-          .toList(),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: theme.dividerColor),
-        ),
-        child: Text(
-          '${(current * 2).toStringAsFixed(1)}×',
-          style: theme.textTheme.labelSmall?.copyWith(fontWeight: FontWeight.w600),
-        ),
-      ),
-    );
-  }
-
   /// 正文字号调节（文本格式）
   Widget _buildFontSizeControl(
     BuildContext context,
@@ -402,6 +355,64 @@ class ReaderControls extends ConsumerWidget {
       child: Padding(
         padding: const EdgeInsets.all(4),
         child: Icon(icon, size: 16),
+      ),
+    );
+  }
+}
+
+/// 朗读语速快捷调节浮层
+/// 独立于工具栏，避免窄屏上顶部图标拥挤溢出。
+class TtsRateControl extends ConsumerWidget {
+  const TtsRateControl({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(readerSettingsProvider);
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    const presets = <double>[0.3, 0.4, 0.5, 0.65, 0.8, 1.0];
+    final current = settings.ttsSpeechRate;
+
+    return Material(
+      color: theme.colorScheme.surface,
+      elevation: 3,
+      borderRadius: BorderRadius.circular(16),
+      child: PopupMenuButton<double>(
+        tooltip: l10n.readerTtsSpeechRate,
+        onSelected: (value) {
+          ref.read(readerSettingsProvider.notifier).setTtsSpeechRate(value);
+          // 同步到共享服务，下一次朗读立即使用新语速。
+          unawaited(ref.read(ttsServiceProvider).setRate(value));
+        },
+        itemBuilder: (context) => presets
+            .map((value) => PopupMenuItem<double>(
+                  value: value,
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 56,
+                        child: Text('${(value * 2).toStringAsFixed(1)}×'),
+                      ),
+                      if ((current - value).abs() < 0.001)
+                        Icon(Icons.check, size: 18, color: theme.colorScheme.primary),
+                    ],
+                  ),
+                ))
+            .toList(),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.speed, size: 16, color: theme.colorScheme.primary),
+              const SizedBox(width: 4),
+              Text(
+                '${(current * 2).toStringAsFixed(1)}×',
+                style: theme.textTheme.labelMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

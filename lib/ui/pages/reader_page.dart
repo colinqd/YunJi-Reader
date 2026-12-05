@@ -800,6 +800,17 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
                 pageZoomScale: settings.pageZoomLevel,
               ),
             ),
+          // 朗读语速快捷调节：不占用工具栏宽度，窄屏也不会挤压顶部图标
+          if ((_showControls || (_ttsService?.isPlaying ?? false)) &&
+              (_isTextFormat || _currentPageHasOcrCache))
+            Positioned(
+              right: 16,
+              bottom: (_showControls
+                      ? 52 + MediaQuery.of(context).padding.bottom
+                      : MediaQuery.of(context).padding.bottom) +
+                  12,
+              child: const TtsRateControl(),
+            ),
         ],
       ),
     ),

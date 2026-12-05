@@ -13,6 +13,7 @@ import 'package:yunji/core/database/database.dart';
 import 'package:yunji/core/database/tables.dart';
 import 'package:yunji/state/library_state.dart';
 import 'package:yunji/ui/pages/reader_page.dart';
+import 'package:yunji/ui/widgets/reader_controls.dart';
 
 void main() {
   late AppDatabase db;
@@ -103,5 +104,32 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1.6×'), findsWidgets);
+  });
+
+  testWidgets('top toolbar fits a narrow width', (tester) async {
+    // 360 逻辑宽度下，顶部工具栏（含朗读/编码按钮）不得溢出。
+    await tester.pumpWidget(ProviderScope(
+      child: MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            child: ReaderControls(
+              position: ReaderControlsPosition.top,
+              progress: 0,
+              onBack: () {},
+              onToc: () {},
+              onSearch: () {},
+              onBookmark: () {},
+              onTtsToggle: () {},
+              onEncoding: () {},
+              onMenuSelected: (_) {},
+            ),
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
   });
 }
