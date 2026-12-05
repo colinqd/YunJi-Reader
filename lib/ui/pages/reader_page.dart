@@ -132,33 +132,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     _loadBookContent();
     _scrollController.addListener(_onScroll);
     _ttsService = TtsService();
+    _ttsService!.onStateChanged = (state) {
+      if (!mounted) return;
+      setState(() {});
+      final error = _ttsService?.lastError;
+      if (state == TtsState.stopped && error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(error),
+          duration: const Duration(seconds: 5),
+        ));
+      }
+    };
     _ttsService!.onPageComplete = () {
-      // 自动翻到下一页
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        _nextPageForTts();
-        // 翻页后获取新内容并继续朗读
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted || _ttsService == null) return;
-          final readerBook = _readerBook;
-          if (readerBook == null) return;
-          final allParagraphs = readerBook.allParagraphs;
-          if (_ttsService!.isPlaying) {
-            _ttsService!.stop();
-          }
-          final settings = ref.read(readerSettingsProvider);
-          const baseFontSize = 16.0;
-          final paragraphsPerPage = (15 * baseFontSize / settings.effectiveFontSize)
-              .clamp(3, 50)
-              .toInt();
-          final currentPage = _currentPage - 1;
-          final start = currentPage * paragraphsPerPage;
-          final end = (start + paragraphsPerPage).clamp(0, allParagraphs.length);
-          final pageParagraphs = allParagraphs.sublist(start, end).map((p) => p.text).toList();
-          _ttsService!.setContent(pageParagraphs);
-          _ttsService!.speak();
-        });
-      });
+      unawaited(_continueTtsOnNextPage());
     };
   }
 
@@ -212,52 +198,68 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       debugPrint('Reader session end failed: $e');
     }
   }
-  /// 切换 TTS 朗读状态：播放/停止
-  void _toggleTts() {
-    if (_ttsService == null) return;
+  List<String> _currentPageParagraphs() {
     final readerBook = _readerBook;
-    if (readerBook == null) return;
+    if (readerBook == null) return const [];
+    if (_isFixedPage && _currentPageHasOcrCache) {
+      return _ocrPageCache[_currentPage]?.paragraphs
+              .map((paragraph) => paragraph.text)
+              .where((text) => text.trim().isNotEmpty)
+              .toList() ??
+          const [];
+    }
+    final allParagraphs = readerBook.allParagraphs;
+    final paragraphsPerPage = _paragraphsPerPage(ref.read(readerSettingsProvider));
+    final start = ((_currentPage - 1) * paragraphsPerPage)
+        .clamp(0, allParagraphs.length);
+    final end = (start + paragraphsPerPage).clamp(0, allParagraphs.length);
+    return allParagraphs
+        .sublist(start, end)
+        .map((paragraph) => paragraph.text)
+        .where((text) => text.trim().isNotEmpty)
+        .toList();
+  }
 
-    if (_ttsService!.isPlaying) {
-      _ttsService!.stop();
+  int _ttsPageRun = 0;
+
+  Future<void> _continueTtsOnNextPage() async {
+    if (!mounted || _closed) return;
+    final run = ++_ttsPageRun;
+    final settings = ref.read(readerSettingsProvider);
+    if (settings.pageMode == PageMode.scroll) {
+      if (!_scrollController.hasClients) return;
+      final position = _scrollController.position;
+      if (position.pixels >= position.maxScrollExtent - 1) return;
+      await _nextPageForTts();
     } else {
-      // 获取当前页段落
-      final allParagraphs = readerBook.allParagraphs;
-      final settings = ref.read(readerSettingsProvider);
-      const baseFontSize = 16.0;
-      final paragraphsPerPage = (15 * baseFontSize / settings.effectiveFontSize)
-          .clamp(3, 50)
-          .toInt();
-      final currentPage = _currentPage - 1; // 0-based
-      final start = currentPage * paragraphsPerPage;
-      final end = (start + paragraphsPerPage).clamp(0, allParagraphs.length);
-      final pageParagraphs = allParagraphs.sublist(start, end).map((p) => p.text).toList();
+      if (!_pageController.hasClients || _currentPage >= _pageCount(settings)) return;
+      await _nextPageForTts();
+    }
+    // 等翻页/滚动后的页码更新，再读取新页内容。
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (!mounted || _closed || _ttsService == null || run != _ttsPageRun) return;
+    _ttsService!.setContent(_currentPageParagraphs());
+    await _ttsService!.speak();
+  }
 
-      _ttsService!.setContent(pageParagraphs);
-      _ttsService!.speak();
+  /// 切换 TTS 朗读状态：播放/停止
+  Future<void> _toggleTts() async {
+    final service = _ttsService;
+    if (service == null || _readerBook == null) return;
+    _ttsPageRun++;
+
+    if (service.isPlaying) {
+      await service.stop();
+      return;
     }
 
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            const Icon(Icons.graphic_eq, color: Colors.white, size: 20),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _ttsService!.isPlaying ? '正在朗读...' : '朗读已停止',
-              ),
-            ),
-          ],
-        ),
-        duration: const Duration(seconds: 1),
-      ),
-    );
+    service.setContent(_currentPageParagraphs());
+    // 启动失败原因由 onStateChanged 统一展示，避免重复 SnackBar。
+    await service.speak();
   }
 
   /// TTS 朗读完当前页后自动翻到下一页
-  void _nextPageForTts() {
+  Future<void> _nextPageForTts() async {
     final settings = ref.read(readerSettingsProvider);
     if (settings.pageMode == PageMode.scroll) {
       // 滚动模式：用 ScrollController 滚动
@@ -267,7 +269,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         final targetScroll =
             (_scrollController.position.pixels + viewportHeight * 0.8)
                 .clamp(0.0, maxScroll);
-        _scrollController.animateTo(
+        await _scrollController.animateTo(
           targetScroll,
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeInOut,
@@ -276,7 +278,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     } else {
       // 翻页模式：用 PageController
       if (_pageController.hasClients) {
-        _pageController.nextPage(
+        await _pageController.nextPage(
           duration: const Duration(milliseconds: 300),
           curve: Curves.easeInOut,
         );
@@ -1095,6 +1097,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       child: SelectableText(
         paragraph.text,
         style: textStyle,
+        // SelectableText 内部手势会抢占外层 GestureDetector 的单击；
+        // 显式处理单击，保证点在正文文字上也能呼出阅读工具栏。
+        onTap: () => setState(() => _showControls = !_showControls),
         contextMenuBuilder: (context, editable) {
           final selection = editable.textEditingValue.selection;
           if (!selection.isValid || selection.isCollapsed) {
