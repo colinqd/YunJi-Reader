@@ -1,15 +1,36 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show SystemNavigator;
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, PlatformException, SystemNavigator;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/backup/backup_service.dart';
 import '../../core/importer/importer.dart' as importer;
+import '../../core/platform/platform_path.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/providers.dart';
 import '../theme/app_theme.dart';
 import '../widgets/theme_switcher.dart';
+
+Future<String?> _pickWatchedDirectory(BuildContext context) async {
+  if (Theme.of(context).platform == TargetPlatform.android) {
+    try {
+      return await const MethodChannel('com.example.yunji/saf')
+          .invokeMethod<String>('pickDirectory');
+    } on MissingPluginException {
+      // 测试或其他未注册 SAF 通道的环境回退到文件选择器。
+    } on PlatformException catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('无法打开文件夹：${e.message ?? e.code}')),
+        );
+      }
+      return null;
+    }
+  }
+  return FilePicker.getDirectoryPath(dialogTitle: '选择监视目录');
+}
 
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
@@ -411,22 +432,25 @@ class SettingsPage extends ConsumerWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text(l10n.settingsStorage),
+                  const Text('监视目录'),
                   TextButton.icon(
                     onPressed: () async {
-                      final result = await FilePicker.getDirectoryPath(
-                        dialogTitle: '选择监视目录',
-                      );
+                      final result = await _pickWatchedDirectory(context);
                       if (result != null) {
                         final db = ref.read(dbProvider).valueOrNull;
                         if (db != null) {
                           await db.addWatchedDirectory(result);
                           ref.invalidate(watchedDirectoriesProvider);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(content: Text('已添加监视目录，「开始扫描」将只扫描这些目录')),
+                            );
+                          }
                         }
                       }
                     },
                     icon: const Icon(Icons.add, size: 16),
-                    label: Text(l10n.commonOk),
+                    label: const Text('添加目录'),
                   ),
                 ],
               ),
@@ -447,7 +471,8 @@ class SettingsPage extends ConsumerWidget {
                         children: dirs.map((d) => ListTile(
                               dense: true,
                               leading: const Icon(Icons.folder, size: 18),
-                              title: Text(d.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                              title: Text(PlatformPath.directoryName(d.path), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13)),
+                              subtitle: Text(d.path, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 10)),
                               trailing: IconButton(
                                 icon: const Icon(Icons.delete_outline, size: 18),
                                 onPressed: () async {

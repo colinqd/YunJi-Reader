@@ -154,6 +154,73 @@ void main() {
     await finish(tester);
   });
 
+  testWidgets('scan asks to set a directory when no watched directory exists', (tester) async {
+    await openImport(tester);
+    await tester.tap(find.text('开始扫描'));
+    await tester.pumpAndSettle();
+    expect(find.text('设置扫描目录'), findsOneWidget);
+    expect(find.text('扫描常见目录'), findsOneWidget);
+    expect(find.text('选择目录'), findsOneWidget);
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('设置扫描目录'), findsNothing);
+    expect(find.text('导入电子书'), findsOneWidget);
+    await finish(tester);
+  });
+
+  testWidgets('scan can pick and persist a SAF folder when none is configured', (tester) async {
+    messenger.setMockMethodCallHandler(_saf, (call) async {
+      switch (call.method) {
+        case 'pickDirectory': return _tree;
+        case 'listFiles': return [
+          {'uri': _first, 'name': 'first.txt', 'path': ''},
+        ];
+        case 'readFile': return firstPath;
+      }
+      throw StateError('Unexpected ${call.method}');
+    });
+    await openImport(tester);
+    await tester.tap(find.text('开始扫描'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择目录'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await waitFor(tester, () => find.textContaining('导入完成：1 成功').evaluate().isNotEmpty);
+
+    final watched = await db.getActiveWatchedDirectories();
+    expect(watched.single.path, _tree);
+    final root = (await db.getChildDirectories(folder.id)).single;
+    expect(root.name, 'tree');
+    expect((await db.getBooksInDirectory(root.id)).single.fileUri, _first);
+    await finish(tester);
+  });
+
+  testWidgets('scan imports watched folder under its own name and subfolders', (tester) async {
+    late io.Directory watched;
+    await tester.runAsync(() async {
+      watched = await io.Directory(p.join(temp.path, '我的书库')).create();
+      await io.File(p.join(watched.path, 'root.txt')).writeAsString('watched root book');
+      await io.Directory(p.join(watched.path, '内层')).create();
+      await io.File(p.join(watched.path, '内层', 'nested.txt'))
+          .writeAsString('watched nested book');
+      await db.addWatchedDirectory(watched.path);
+    });
+
+    await openImport(tester);
+    await tester.tap(find.text('开始扫描'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await waitFor(tester, () => find.textContaining('导入完成：2 成功').evaluate().isNotEmpty);
+
+    final root = (await db.getChildDirectories(folder.id)).single;
+    expect(root.name, '我的书库');
+    expect((await db.getBooksInDirectory(root.id)).map((b) => b.title), contains('root'));
+    final child = (await db.getChildDirectories(root.id)).single;
+    expect(child.name, '内层');
+    expect((await db.getBooksInDirectory(child.id)).single.title, 'nested');
+    await finish(tester);
+  });
+
   testWidgets('cancelling a slow task preserves completed writes and cannot pop a later route', (tester) async {
     final slowRead = Completer<String>();
     var readingSecond = false;

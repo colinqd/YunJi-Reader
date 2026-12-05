@@ -75,6 +75,20 @@ final class PlatformPath {
     return normalized;
   }
 
+  /// 监视目录的易读名称；SAF URI 取授权树的最后一级目录。
+  static String directoryName(String path) {
+    if (!isContentUri(path)) return p.basename(normalize(path));
+    try {
+      final decoded = Uri.decodeComponent(path);
+      final tree = RegExp(r'/tree/([^/?]+)').firstMatch(decoded)?.group(1);
+      final documentId = tree ?? decoded;
+      final name = p.basename(documentId.replaceAll(':', '/'));
+      return name.isEmpty ? '授权目录' : name;
+    } catch (_) {
+      return '授权目录';
+    }
+  }
+
   static String extension(String path) {
     if (path.isEmpty) return '';
     final name = fileName(path);

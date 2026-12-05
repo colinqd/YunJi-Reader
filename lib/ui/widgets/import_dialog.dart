@@ -19,6 +19,8 @@ const _safChannel = MethodChannel('com.example.yunji/saf');
 
 typedef _Source = ({String path, String name, String folder, PlatformFile? pickedFile});
 
+enum _ScanDirectoryChoice { common, pick }
+
 class ImportDialog extends ConsumerStatefulWidget {
   final String? initialDirectoryId;
   final String? targetDirectoryId;
@@ -239,12 +241,108 @@ class _ImportDialogState extends ConsumerState<ImportDialog> {
     });
   });
 
-  Future<void> _autoImport() => _runImport((service, batchId) {
-    final directoryId = _targetId;
-    return _startTask((token) => service.autoImport(
-      directoryId: directoryId, importBatchId: batchId,
-      onProgress: _reportProgress, cancelToken: token,
-    ));
+  Future<void> _autoImport() => _runImport((service, batchId) async {
+    final watched = await service.getWatchedDirectories();
+    if (!mounted) return null;
+    if (watched.isEmpty) {
+      final choice = await showDialog<_ScanDirectoryChoice>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('设置扫描目录'),
+          content: const Text('还没有添加监视目录。可以现在选择一个文件夹，之后「开始扫描」只扫描已添加的目录。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(_ScanDirectoryChoice.common),
+              child: const Text('扫描常见目录'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop(_ScanDirectoryChoice.pick),
+              child: const Text('选择目录'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null) return null;
+      if (choice == _ScanDirectoryChoice.common) {
+        return _startTask((token) => service.autoImport(
+          directoryId: _targetId, importBatchId: batchId,
+          onProgress: _reportProgress, cancelToken: token,
+        ));
+      }
+      final path = await _pickDirectory();
+      if (!mounted || path == null) return null;
+      await service.addWatchedDirectory(path);
+      ref.invalidate(watchedDirectoriesProvider);
+      // 进入此分支时 watched 为空，重新读取即可拿到刚添加的目录。
+      watched.addAll(await service.getWatchedDirectories());
+    }
+
+    return _startTask((token) async {
+      final failures = <importer.FailedFile>[];
+      final sources = <_Source>[];
+      for (final directory in watched) {
+        if (token.isCancelled) break;
+        final rootName = PlatformPath.directoryName(directory.path);
+        _reportProgress(importer.ImportProgress(
+          total: sources.length, completed: 0, succeeded: 0,
+          failed: failures.length, duplicates: 0,
+          currentFile: '扫描：$rootName',
+        ));
+        if (PlatformPath.isContentUri(directory.path)) {
+          try {
+            final found = await _listSafSources(directory.path, token, failures);
+            sources.addAll(found.map((source) => (
+              path: source.path,
+              name: source.name,
+              folder: source.folder.isEmpty ? rootName : '$rootName/${source.folder}',
+              pickedFile: null,
+            )));
+          } catch (e) {
+            failures.add(importer.FailedFile(
+              filePath: directory.path,
+              reason: '扫描目录失败，请重新授权：$e',
+            ));
+          }
+        } else {
+          try {
+            final files = await service.scanDirectory(
+              directory.path,
+              maxDepth: directory.includeSubdirectories ? directory.maxDepth : 0,
+            );
+            for (final file in files) {
+              final relative = p.relative(file.filePath, from: directory.path);
+              final folder = relative == '.' ? '' : p.dirname(relative).replaceAll('\\', '/');
+              sources.add((
+                path: file.filePath,
+                name: p.basename(file.filePath),
+                folder: folder == '.' ? rootName : '$rootName/$folder',
+                pickedFile: null,
+              ));
+            }
+          } catch (e) {
+            failures.add(importer.FailedFile(
+              filePath: directory.path,
+              reason: '扫描目录失败：$e',
+            ));
+          }
+        }
+      }
+      if (token.isCancelled) {
+        return importer.BatchImportResult(
+          total: sources.length + failures.length,
+          succeeded: 0, failed: failures.length, duplicates: 0,
+          failedFiles: failures,
+        );
+      }
+      return _importSources(
+        service, batchId, token, sources,
+        baseDirectoryId: _targetId, scanningFailures: failures,
+      );
+    });
   });
 
   Future<void> _runImport(
