@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../core/reader/font_manager.dart';
 import '../../l10n/app_localizations.dart';
@@ -737,15 +738,30 @@ class ReaderSettingsPage extends ConsumerWidget {
     WidgetRef ref,
   ) {
     final l10n = context.l10n;
+    final engineLabel = settings.ttsEngine ?? l10n.readerTtsSystemDefault;
+    final voiceLabel = settings.ttsVoiceName ?? l10n.readerTtsDefaultVoice;
+    final rateLabel = '${(settings.ttsSpeechRate * 2).toStringAsFixed(1)}×';
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Card(
-        child: SwitchListTile(
-          secondary: const Icon(Icons.record_voice_over),
-          title: Text(l10n.readerEnableTts),
-          subtitle: Text(l10n.readerTtsNotImplemented),
-          value: settings.enableTts,
-          onChanged: (v) => ref.read(readerSettingsProvider.notifier).setTtsEnabled(v),
+        child: Column(
+          children: [
+            SwitchListTile(
+              secondary: const Icon(Icons.record_voice_over),
+              title: Text(l10n.readerEnableTts),
+              subtitle: Text('$engineLabel · $voiceLabel · $rateLabel'),
+              value: settings.enableTts,
+              onChanged: (v) => ref.read(readerSettingsProvider.notifier).setTtsEnabled(v),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.graphic_eq),
+              title: Text(l10n.readerTtsVoice),
+              subtitle: Text('$engineLabel · $voiceLabel · $rateLabel'),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: () => context.push('/reader-tts-voice'),
+            ),
+          ],
         ),
       ),
     );

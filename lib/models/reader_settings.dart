@@ -26,6 +26,14 @@ class ReaderSettings {
   final bool enableAutoScroll;
   final double autoScrollSpeed;
   final bool autoOcrCurrentPage;
+  /// 朗读使用的系统 TTS 引擎包名；为空表示系统默认引擎
+  final String? ttsEngine;
+  /// 朗读音色名称；为空表示该引擎的默认音色
+  final String? ttsVoiceName;
+  /// 朗读音色语言（BCP-47，如 zh-CN）
+  final String? ttsVoiceLocale;
+  /// 朗读语速：0.3 - 1.0，0.5 对应系统正常语速 1.0×
+  final double ttsSpeechRate;
   /// OCR 识别前去水印（二值化预处理，移除浅色水印以提升识别准确率）
   final bool ocrRemoveWatermark;
   /// 智能居中：根据字号自动计算最佳文本宽度并水平居中
@@ -56,6 +64,10 @@ class ReaderSettings {
     this.enableAutoScroll = false,
     this.autoScrollSpeed = 50.0,
     this.autoOcrCurrentPage = false,
+    this.ttsEngine,
+    this.ttsVoiceName,
+    this.ttsVoiceLocale,
+    this.ttsSpeechRate = 0.5,
     this.ocrRemoveWatermark = false,
     this.smartCenter = true,
     this.customCss,
@@ -85,6 +97,10 @@ class ReaderSettings {
     bool? enableAutoScroll,
     double? autoScrollSpeed,
     bool? autoOcrCurrentPage,
+    String? ttsEngine,
+    String? ttsVoiceName,
+    String? ttsVoiceLocale,
+    double? ttsSpeechRate,
     bool? ocrRemoveWatermark,
     bool? smartCenter,
     String? customCss,
@@ -92,6 +108,8 @@ class ReaderSettings {
     String? customFontFamily,
     bool clearCustomFont = false,
     bool clearCustomCss = false,
+    bool clearTtsEngine = false,
+    bool clearTtsVoice = false,
   }) {
     return ReaderSettings(
       fontFamily: fontFamily ?? this.fontFamily,
@@ -115,6 +133,10 @@ class ReaderSettings {
       enableAutoScroll: enableAutoScroll ?? this.enableAutoScroll,
       autoScrollSpeed: autoScrollSpeed ?? this.autoScrollSpeed,
       autoOcrCurrentPage: autoOcrCurrentPage ?? this.autoOcrCurrentPage,
+      ttsEngine: clearTtsEngine ? null : (ttsEngine ?? this.ttsEngine),
+      ttsVoiceName: clearTtsVoice ? null : (ttsVoiceName ?? this.ttsVoiceName),
+      ttsVoiceLocale: clearTtsVoice ? null : (ttsVoiceLocale ?? this.ttsVoiceLocale),
+      ttsSpeechRate: ttsSpeechRate ?? this.ttsSpeechRate,
       ocrRemoveWatermark: ocrRemoveWatermark ?? this.ocrRemoveWatermark,
       smartCenter: smartCenter ?? this.smartCenter,
       customCss: clearCustomCss ? null : (customCss ?? this.customCss),

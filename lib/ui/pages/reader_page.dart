@@ -131,7 +131,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     super.initState();
     _loadBookContent();
     _scrollController.addListener(_onScroll);
-    _ttsService = TtsService();
+    _ttsService = ref.read(ttsServiceProvider);
+    final ttsSettings = ref.read(readerSettingsProvider);
+    _ttsService!.applyPreferences(
+      engine: ttsSettings.ttsEngine,
+      voiceName: ttsSettings.ttsVoiceName,
+      voiceLocale: ttsSettings.ttsVoiceLocale,
+      rate: ttsSettings.ttsSpeechRate,
+    );
     _ttsService!.onStateChanged = (state) {
       if (!mounted) return;
       setState(() {});
@@ -157,7 +164,14 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     _progressSaveTimer?.cancel();
     _saveProgress();
     _autoScrollTimer?.cancel();
-    _ttsService?.dispose();
+    // 服务由 ttsServiceProvider 持有，阅读器退出时只解除回调并停止朗读。
+    final ttsService = _ttsService;
+    if (ttsService != null) {
+      ttsService.onStateChanged = null;
+      ttsService.onPageComplete = null;
+      ttsService.onParagraphChanged = null;
+      unawaited(ttsService.stop());
+    }
     _ocrEngineAdapter?.close();
     _endReadingSession();
     super.dispose();

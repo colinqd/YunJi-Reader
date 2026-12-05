@@ -109,7 +109,40 @@ class EnLocalizations implements AppLocalizations {
   @override
   String get readerEmpty => 'No content';
   @override
-  String get readerTtsNotImplemented => 'Text-to-speech is under development';
+  String get readerTtsVoice => 'Reading voice';
+  @override
+  String get readerTtsEngine => 'Speech engine';
+  @override
+  String get readerTtsSystemDefault => 'System default';
+  @override
+  String get readerTtsDefaultVoice => 'Default voice';
+  @override
+  String get readerTtsDefaultEngineSuffix => ' (system default)';
+  @override
+  String get readerTtsOnlyChinese => 'Chinese voices only';
+  @override
+  String get readerTtsPreview => 'Preview';
+  @override
+  String get readerTtsStopPreview => 'Stop preview';
+  @override
+  String get readerTtsPreviewText =>
+      'This is a preview of the selected voice. Adjust the speed and preview again.';
+  @override
+  String get readerTtsSpeechRate => 'Speech rate';
+  @override
+  String get readerTtsRateHint =>
+      'The new rate applies after the current paragraph; restarting reading applies it immediately.';
+  @override
+  String get readerTtsLoadingVoices => 'Loading voices…';
+  @override
+  String get readerTtsNoVoices =>
+      'No voices found. Install voice data in system settings first.';
+  @override
+  String get readerTtsNetworkRequired => 'Online';
+  @override
+  String get readerTtsLoadEnginesFailed => 'Unable to read speech engines';
+  @override
+  String get readerTtsApplyFailed => 'Failed to switch voice';
   @override
   String get readerNextChapter => 'Next chapter';
   @override

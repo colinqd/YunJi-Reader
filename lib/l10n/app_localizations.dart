@@ -62,7 +62,22 @@ abstract class AppLocalizations {
   // 阅读器
   String get readerTocTitle;
   String get readerEmpty;
-  String get readerTtsNotImplemented;
+  String get readerTtsVoice;
+  String get readerTtsEngine;
+  String get readerTtsSystemDefault;
+  String get readerTtsDefaultVoice;
+  String get readerTtsDefaultEngineSuffix;
+  String get readerTtsOnlyChinese;
+  String get readerTtsPreview;
+  String get readerTtsStopPreview;
+  String get readerTtsPreviewText;
+  String get readerTtsSpeechRate;
+  String get readerTtsRateHint;
+  String get readerTtsLoadingVoices;
+  String get readerTtsNoVoices;
+  String get readerTtsNetworkRequired;
+  String get readerTtsLoadEnginesFailed;
+  String get readerTtsApplyFailed;
   String get readerNextChapter;
   String get readerPrevChapter;
   String get readerSettings;
@@ -278,7 +293,37 @@ class ZhLocalizations implements AppLocalizations {
   @override
   String get readerEmpty => '暂无内容';
   @override
-  String get readerTtsNotImplemented => '语音朗读功能正在开发中';
+  String get readerTtsVoice => '朗读语音';
+  @override
+  String get readerTtsEngine => '语音引擎';
+  @override
+  String get readerTtsSystemDefault => '系统默认';
+  @override
+  String get readerTtsDefaultVoice => '默认音色';
+  @override
+  String get readerTtsDefaultEngineSuffix => '（系统默认）';
+  @override
+  String get readerTtsOnlyChinese => '仅显示中文音色';
+  @override
+  String get readerTtsPreview => '试听';
+  @override
+  String get readerTtsStopPreview => '停止试听';
+  @override
+  String get readerTtsPreviewText => '这是当前语音的试听效果，语速调整后可以再次试听。';
+  @override
+  String get readerTtsSpeechRate => '朗读语速';
+  @override
+  String get readerTtsRateHint => '语速在当前段落读完后生效；重新开始朗读立即生效。';
+  @override
+  String get readerTtsLoadingVoices => '正在读取语音列表…';
+  @override
+  String get readerTtsNoVoices => '未找到可用语音，可先在系统设置中安装语音数据';
+  @override
+  String get readerTtsNetworkRequired => '需联网';
+  @override
+  String get readerTtsLoadEnginesFailed => '无法读取语音引擎';
+  @override
+  String get readerTtsApplyFailed => '切换语音失败';
   @override
   String get readerNextChapter => '下一章';
   @override

@@ -15,6 +15,7 @@ import 'ui/pages/reader_settings_page.dart';
 import 'ui/pages/search_page.dart';
 import 'ui/pages/settings_page.dart';
 import 'ui/pages/stats_page.dart';
+import 'ui/pages/tts_voice_page.dart';
 import 'ui/theme/app_theme.dart';
 import 'state/providers.dart';
 
@@ -67,6 +68,10 @@ GoRouter buildRouter() {
       GoRoute(
         path: '/reader-settings',
         builder: (context, state) => const ReaderSettingsPage(),
+      ),
+      GoRoute(
+        path: '/reader-tts-voice',
+        builder: (context, state) => const TtsVoicePage(),
       ),
       GoRoute(
         path: '/stats',

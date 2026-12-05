@@ -8,6 +8,7 @@ import '../core/library_service.dart';
 import '../core/database/database.dart';
 import '../core/platform/platform_path.dart';
 import '../core/reader/font_manager.dart';
+import '../core/reader/tts_service.dart';
 import '../core/search/search_engine.dart' as search_engine;
 import '../core/importer/importer.dart' as importer;
 import '../models/book.dart';
@@ -165,6 +166,13 @@ final readerSettingsProvider = StateNotifierProvider<ReaderSettingsNotifier, Rea
   (ref) => ReaderSettingsNotifier(),
 );
 
+/// 阅读器与语音设置页共享同一个 TTS 服务实例。
+/// FlutterTts 的 MethodChannel 回调在全局唯一，创建第二个实例会覆盖回调。
+/// ChangeNotifierProvider 会在 Provider 释放时自动调用 dispose。
+final ttsServiceProvider = ChangeNotifierProvider<TtsService>(
+  (ref) => TtsService(),
+);
+
 class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
   ReaderSettingsNotifier({SharedPreferences? preferences})
       : super(const ReaderSettings()) {
@@ -208,6 +216,10 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
       final enableAutoScroll = prefs.getBool('reader_enable_auto_scroll') ?? false;
       final autoScrollSpeed = prefs.getDouble('reader_auto_scroll_speed') ?? 50.0;
       final autoOcrCurrentPage = prefs.getBool('reader_auto_ocr_current_page') ?? false;
+      final ttsEngine = prefs.getString('reader_tts_engine');
+      final ttsVoiceName = prefs.getString('reader_tts_voice_name');
+      final ttsVoiceLocale = prefs.getString('reader_tts_voice_locale');
+      final ttsSpeechRate = prefs.getDouble('reader_tts_speech_rate') ?? 0.5;
       final ocrRemoveWatermark = prefs.getBool('reader_ocr_remove_watermark') ?? false;
       final smartCenter = prefs.getBool('reader_smart_center') ?? true;
       final customFontPath = prefs.getString('reader_custom_font_path');
@@ -238,6 +250,10 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
         enableAutoScroll: enableAutoScroll,
         autoScrollSpeed: autoScrollSpeed,
         autoOcrCurrentPage: autoOcrCurrentPage,
+        ttsEngine: (ttsEngine == null || ttsEngine.isEmpty) ? null : ttsEngine,
+        ttsVoiceName: (ttsVoiceName == null || ttsVoiceName.isEmpty) ? null : ttsVoiceName,
+        ttsVoiceLocale: (ttsVoiceLocale == null || ttsVoiceLocale.isEmpty) ? null : ttsVoiceLocale,
+        ttsSpeechRate: ttsSpeechRate.clamp(0.3, 1.0),
         ocrRemoveWatermark: ocrRemoveWatermark,
         smartCenter: smartCenter,
         customFontPath: customFontPath,
@@ -273,6 +289,10 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
         await prefs.setBool('reader_enable_auto_scroll', settings.enableAutoScroll);
         await prefs.setDouble('reader_auto_scroll_speed', settings.autoScrollSpeed);
         await prefs.setBool('reader_auto_ocr_current_page', settings.autoOcrCurrentPage);
+        await prefs.setString('reader_tts_engine', settings.ttsEngine ?? '');
+        await prefs.setString('reader_tts_voice_name', settings.ttsVoiceName ?? '');
+        await prefs.setString('reader_tts_voice_locale', settings.ttsVoiceLocale ?? '');
+        await prefs.setDouble('reader_tts_speech_rate', settings.ttsSpeechRate);
         await prefs.setBool('reader_ocr_remove_watermark', settings.ocrRemoveWatermark);
         await prefs.setBool('reader_smart_center', settings.smartCenter);
         await prefs.setString('reader_custom_font_path', settings.customFontPath ?? '');
@@ -362,6 +382,31 @@ class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
 
   void setTtsEnabled(bool enabled) {
     state = state.copyWith(enableTts: enabled);
+    _saveSettings();
+  }
+
+  /// 设置朗读引擎；引擎变化后原音色不再有效，一并清除。
+  void setTtsEngine(String? engine) {
+    if (engine == null || engine.isEmpty) {
+      state = state.copyWith(clearTtsEngine: true, clearTtsVoice: true);
+    } else {
+      state = state.copyWith(ttsEngine: engine, clearTtsVoice: true);
+    }
+    _saveSettings();
+  }
+
+  /// 设置朗读音色；传入空名称表示使用该引擎的默认音色。
+  void setTtsVoice(String? name, String? locale) {
+    if (name == null || name.isEmpty) {
+      state = state.copyWith(clearTtsVoice: true);
+    } else {
+      state = state.copyWith(ttsVoiceName: name, ttsVoiceLocale: locale);
+    }
+    _saveSettings();
+  }
+
+  void setTtsSpeechRate(double rate) {
+    state = state.copyWith(ttsSpeechRate: rate.clamp(0.3, 1.0));
     _saveSettings();
   }
 
