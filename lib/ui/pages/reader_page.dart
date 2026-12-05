@@ -28,6 +28,7 @@ import '../../models/reader_content.dart';
 import '../../models/reader_settings.dart';
 import '../../state/library_state.dart';
 import '../widgets/reader_controls.dart';
+import '../widgets/pro_unlock.dart';
 import '../widgets/toc_drawer.dart';
 import '../widgets/text_selection_toolbar.dart' show pickHighlightColor;
 import '../widgets/encoding_dialog.dart' as encoding_dialog;
@@ -1517,6 +1518,12 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     final readerBook = _readerBook;
     if (book == null || readerBook == null) return;
     if (!_supportsOcrReflow()) return;
+    if (!ref.read(proUnlockedProvider)) {
+      // 自动 OCR 遇到未解锁时静默跳过，手动点击才提示。
+      if (automatic) return;
+      final unlocked = await ensurePro(context, ref, 'OCR 识别与重排');
+      if (!unlocked || !mounted) return;
+    }
 
     final currentPage = _currentPage;
     final removeWatermark = ref.read(readerSettingsProvider).ocrRemoveWatermark;

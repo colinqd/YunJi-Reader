@@ -76,6 +76,10 @@ dependencies:
 
   # 响应式
   responsive_framework: ^1.4.0
+  package_info_plus: ^9.0.1
+  open_filex: ^5.0.0
+  url_launcher: ^6.3.2
+  http: ^1.6.0
 
 dev_dependencies:
   flutter_test:

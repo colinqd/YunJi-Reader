@@ -52,7 +52,10 @@ void main() {
 
   Future<void> pumpReader(WidgetTester tester) async {
     await tester.pumpWidget(ProviderScope(
-      overrides: [dbProvider.overrideWith((_) async => db)],
+      overrides: [
+        dbProvider.overrideWith((_) async => db),
+        proUnlockedProvider.overrideWith((ref) => true),
+      ],
       child: MaterialApp.router(
         locale: const Locale('zh'),
         supportedLocales: const [Locale('zh'), Locale('en')],

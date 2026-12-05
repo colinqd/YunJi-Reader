@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/library_state.dart';
 import '../../models/reader_settings.dart';
+import 'pro_unlock.dart';
 import 'zoom_indicator_bar.dart';
 
 /// 阅读器控件栏位置：顶部工具栏 / 底部进度栏
@@ -386,7 +387,8 @@ class TtsRateControl extends ConsumerWidget {
       borderRadius: BorderRadius.circular(16),
       child: PopupMenuButton<double>(
         tooltip: l10n.readerTtsSpeechRate,
-        onSelected: (value) {
+        onSelected: (value) async {
+          if (!await ensurePro(context, ref, '朗读语速调节')) return;
           ref.read(readerSettingsProvider.notifier).setTtsSpeechRate(value);
           // 同步到共享服务，下一次朗读立即使用新语速。
           unawaited(ref.read(ttsServiceProvider).setRate(value));

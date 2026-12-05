@@ -173,6 +173,10 @@ final ttsServiceProvider = ChangeNotifierProvider<TtsService>(
   (ref) => TtsService(),
 );
 
+/// 是否已通过一次性购买解锁全部功能。
+/// 启动时由 main.dart 根据本地激活码覆写初始值。
+final proUnlockedProvider = StateProvider<bool>((ref) => false);
+
 class ReaderSettingsNotifier extends StateNotifier<ReaderSettings> {
   ReaderSettingsNotifier({SharedPreferences? preferences})
       : super(const ReaderSettings()) {

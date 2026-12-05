@@ -7,6 +7,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/database/database.dart'
     show Directory, DirectoriesCompanion, ImportBatch;
+import '../../core/update/update_service.dart';
 import '../../models/book.dart';
 import '../../state/library_state.dart';
 import '../../state/settings_state.dart';
@@ -14,6 +15,7 @@ import '../widgets/book_card.dart';
 import '../widgets/book_grid.dart';
 import '../widgets/bookshelf_settings.dart';
 import '../widgets/import_dialog.dart';
+import '../widgets/update_prompt.dart';
 
 /// 按格式和阅读状态筛选书籍
 List<BookUiModel> _filterBooks(
@@ -109,12 +111,16 @@ List<BookUiModel> _sortBooks(
 class BookshelfPage extends ConsumerWidget {
   const BookshelfPage({super.key});
 
+  /// 自动检查更新每次进程只调度一次。
+  static bool _autoUpdateScheduled = false;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedBooks = ref.watch(selectedBooksProvider);
     final isSelecting = selectedBooks.isNotEmpty;
     final isGrid = ref.watch(pageLayoutModeProvider);
     final browsingDirId = ref.watch(browsingDirectoryProvider);
+    _scheduleUpdateCheck(context);
 
     return Scaffold(
       appBar:
@@ -130,6 +136,18 @@ class BookshelfPage extends ConsumerWidget {
                 child: const Icon(Icons.add),
               ),
     );
+  }
+
+  /// 启动后静默检查更新（每日最多一次），发现新版本时弹窗提示。
+  void _scheduleUpdateCheck(BuildContext context) {
+    if (_autoUpdateScheduled) return;
+    _autoUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!context.mounted) return;
+      if (!await UpdateService.autoCheckDue()) return;
+      if (!context.mounted) return;
+      await checkForUpdates(context, silent: true);
+    });
   }
 
   // ============================================================

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
 import 'core/backup/backup_service.dart';
+import 'core/license/license_service.dart';
 import 'core/reader/font_manager.dart';
 import 'l10n/app_locales.dart';
 import 'state/library_state.dart';
@@ -103,6 +104,9 @@ void main() async {
       overrides: [
         readerSettingsProvider.overrideWith(
           (ref) => ReaderSettingsNotifier(preferences: prefs),
+        ),
+        proUnlockedProvider.overrideWith(
+          (ref) => LicenseService.isUnlocked(prefs),
         ),
       ],
       child: App(router: router),

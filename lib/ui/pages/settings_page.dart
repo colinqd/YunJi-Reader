@@ -11,7 +11,9 @@ import '../../core/platform/platform_path.dart';
 import '../../l10n/app_localizations.dart';
 import '../../state/providers.dart';
 import '../theme/app_theme.dart';
+import '../widgets/pro_unlock.dart';
 import '../widgets/theme_switcher.dart';
+import '../widgets/update_prompt.dart';
 
 Future<String?> _pickWatchedDirectory(BuildContext context) async {
   if (Theme.of(context).platform == TargetPlatform.android) {
@@ -111,7 +113,10 @@ class SettingsPage extends ConsumerWidget {
           _buildMaintenanceSection(context, ref),
           const Divider(height: 1, indent: 16, endIndent: 16),
           _buildSectionHeader(context, theme, '数据备份', Icons.backup),
-          _buildBackupSection(context, theme),
+          _buildBackupSection(context, theme, ref),
+          const Divider(height: 1, indent: 16, endIndent: 16),
+          _buildSectionHeader(context, theme, '支持与解锁', Icons.workspace_premium),
+          _buildSupportSection(context, theme, ref),
         ],
       ),
     );
@@ -214,7 +219,11 @@ class SettingsPage extends ConsumerWidget {
     );
   }
 
-  Widget _buildBackupSection(BuildContext context, ThemeData theme) {
+  Widget _buildBackupSection(
+    BuildContext context,
+    ThemeData theme,
+    WidgetRef ref,
+  ) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
       child: Card(
@@ -235,6 +244,7 @@ class SettingsPage extends ConsumerWidget {
                 title: const Text('导出备份'),
                 subtitle: const Text('包含书库记录和应用设置，不包含书籍正文、缓存、自定义字体文件或文件访问授权。'),
                 onTap: () async {
+                  if (!await ensurePro(context, ref, '书库备份与恢复')) return;
                   try {
                     final result = await BackupService.instance.exportBackup();
                     if (!context.mounted) return;
@@ -262,6 +272,8 @@ class SettingsPage extends ConsumerWidget {
                 title: const Text('导入备份'),
                 subtitle: const Text('下次启动时替换书库记录和应用设置。换设备后可能需要重新授权文件访问。'),
                 onTap: () async {
+                  if (!await ensurePro(context, ref, '书库备份与恢复')) return;
+                  if (!context.mounted) return;
                   final confirmed = await showDialog<bool>(
                     context: context,
                     builder: (ctx) => AlertDialog(
@@ -320,6 +332,41 @@ class SettingsPage extends ConsumerWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSupportSection(
+    BuildContext context,
+    ThemeData theme,
+    WidgetRef ref,
+  ) {
+    final unlocked = ref.watch(proUnlockedProvider);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+      child: Card(
+        child: Column(
+          children: [
+            ListTile(
+              leading: Icon(unlocked ? Icons.verified : Icons.lock_open),
+              title: Text(unlocked ? 'Pro 已解锁' : '解锁全部功能'),
+              subtitle: Text(
+                unlocked ? '感谢支持，全部功能已开放' : '一次购买，永久使用（2 元）',
+              ),
+              trailing:
+                  unlocked ? null : const Icon(Icons.chevron_right, size: 18),
+              onTap: unlocked ? null : () => activatePro(context, ref),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.system_update),
+              title: const Text('检查更新'),
+              subtitle: const Text('从 GitHub 获取最新版本'),
+              trailing: const Icon(Icons.chevron_right, size: 18),
+              onTap: () => checkForUpdates(context),
+            ),
+          ],
         ),
       ),
     );

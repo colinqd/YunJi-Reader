@@ -7,6 +7,7 @@ import '../../core/reader/font_manager.dart';
 import '../../l10n/app_localizations.dart';
 import '../../models/reader_settings.dart';
 import '../../state/library_state.dart';
+import '../widgets/pro_unlock.dart';
 
 /// 阅读设置页面：仅包含与阅读相关的设置项
 /// 从阅读器菜单进入，回退时返回阅读器
@@ -190,6 +191,7 @@ class ReaderSettingsPage extends ConsumerWidget {
                 title: const Text('导入字体'),
                 subtitle: const Text('支持 TTF / OTF / TTC 格式'),
                 onTap: () async {
+                  if (!await ensurePro(context, ref, '导入自定义字体')) return;
                   final result = await FilePicker.pickFiles(
                     type: FileType.custom,
                     allowedExtensions: ['ttf', 'otf', 'ttc'],
@@ -711,9 +713,12 @@ class ReaderSettingsPage extends ConsumerWidget {
               title: const Text('自动 OCR 当前页'),
               subtitle: const Text('PDF/图片翻页时自动识别当前页文字，可调字号'),
               value: settings.autoOcrCurrentPage,
-              onChanged: (v) => ref
-                  .read(readerSettingsProvider.notifier)
-                  .setAutoOcrCurrentPage(v),
+              onChanged: (v) async {
+                if (v && !await ensurePro(context, ref, 'OCR 识别与重排')) return;
+                ref
+                    .read(readerSettingsProvider.notifier)
+                    .setAutoOcrCurrentPage(v);
+              },
             ),
             const Divider(height: 1, indent: 16, endIndent: 16),
             SwitchListTile(
@@ -721,9 +726,12 @@ class ReaderSettingsPage extends ConsumerWidget {
               title: const Text('OCR 去水印'),
               subtitle: const Text('识别前对页面二值化，去除浅色水印以提升准确率'),
               value: settings.ocrRemoveWatermark,
-              onChanged: (v) => ref
-                  .read(readerSettingsProvider.notifier)
-                  .setOcrRemoveWatermark(v),
+              onChanged: (v) async {
+                if (v && !await ensurePro(context, ref, 'OCR 识别与重排')) return;
+                ref
+                    .read(readerSettingsProvider.notifier)
+                    .setOcrRemoveWatermark(v);
+              },
             ),
           ],
         ),
@@ -759,7 +767,10 @@ class ReaderSettingsPage extends ConsumerWidget {
               title: Text(l10n.readerTtsVoice),
               subtitle: Text('$engineLabel · $voiceLabel · $rateLabel'),
               trailing: const Icon(Icons.chevron_right, size: 18),
-              onTap: () => context.push('/reader-tts-voice'),
+              onTap: () async {
+                if (!await ensurePro(context, ref, '语音引擎与音色选择')) return;
+                if (context.mounted) context.push('/reader-tts-voice');
+              },
             ),
           ],
         ),
@@ -783,7 +794,10 @@ class ReaderSettingsPage extends ConsumerWidget {
               secondary: const Icon(Icons.swap_vert),
               title: Text(l10n.readerEnableAutoScroll),
               value: settings.enableAutoScroll,
-              onChanged: (v) => ref.read(readerSettingsProvider.notifier).setAutoScrollEnabled(v),
+              onChanged: (v) async {
+                if (v && !await ensurePro(context, ref, '自动滚屏')) return;
+                ref.read(readerSettingsProvider.notifier).setAutoScrollEnabled(v);
+              },
             ),
             if (settings.enableAutoScroll)
               Padding(
