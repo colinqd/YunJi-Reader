@@ -36,56 +36,14 @@ Future<bool> ensurePro(
 
 /// 输入并校验激活码，成功后立即解锁。
 Future<bool> activatePro(BuildContext context, WidgetRef ref) async {
-  final controller = TextEditingController();
-  String? errorText;
-  final activated = await showDialog<bool>(
+  final code = await showDialog<String>(
     context: context,
-    builder: (dialogContext) => StatefulBuilder(
-      builder: (context, setDialogState) => AlertDialog(
-        title: const Text('输入激活码'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.characters,
-          decoration: InputDecoration(
-            hintText: 'YJ1-XXXXXXXXXXXX-XXXXXXXXXXXXXXXXXXXX',
-            errorText: errorText,
-          ),
-          onSubmitted: (_) {
-            if (LicenseService.isValid(controller.text)) {
-              Navigator.pop(dialogContext, true);
-            } else {
-              setDialogState(() => errorText = '激活码无效，请检查后重试');
-            }
-          },
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!LicenseService.isValid(controller.text)) {
-                setDialogState(() => errorText = '激活码无效，请检查后重试');
-                return;
-              }
-              Navigator.pop(dialogContext, true);
-            },
-            child: const Text('激活'),
-          ),
-        ],
-      ),
-    ),
+    builder: (_) => const _ActivationDialog(),
   );
-  if (activated != true) {
-    controller.dispose();
-    return false;
-  }
+  if (code == null) return false;
 
   final prefs = await SharedPreferences.getInstance();
-  await LicenseService.save(prefs, controller.text);
-  controller.dispose();
+  await LicenseService.save(prefs, code);
   ref.read(proUnlockedProvider.notifier).state = true;
   if (context.mounted) {
     ScaffoldMessenger.of(context)
@@ -93,4 +51,58 @@ Future<bool> activatePro(BuildContext context, WidgetRef ref) async {
       ..showSnackBar(const SnackBar(content: Text('激活成功，感谢支持')));
   }
   return true;
+}
+
+/// 由弹窗自身持有并释放输入控制器，避免路由退出动画期间提前 dispose。
+class _ActivationDialog extends StatefulWidget {
+  const _ActivationDialog();
+
+  @override
+  State<_ActivationDialog> createState() => _ActivationDialogState();
+}
+
+class _ActivationDialogState extends State<_ActivationDialog> {
+  final TextEditingController _controller = TextEditingController();
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (!LicenseService.isValid(_controller.text)) {
+      setState(() => _errorText = '激活码无效，请检查后重试');
+      return;
+    }
+    Navigator.of(context).pop(LicenseService.normalize(_controller.text));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('输入激活码'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        textCapitalization: TextCapitalization.characters,
+        decoration: InputDecoration(
+          hintText: 'YJ1-XXXXXXXXXXXX-XXXXXXXXXXXXXXXXXXXX',
+          errorText: _errorText,
+        ),
+        onSubmitted: (_) => _submit(),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: const Text('激活'),
+        ),
+      ],
+    );
+  }
 }
