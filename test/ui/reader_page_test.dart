@@ -89,4 +89,19 @@ void main() {
 
     expect(find.byTooltip('语音朗读'), findsOneWidget);
   });
+
+  testWidgets('reader controls adjust TTS speed quickly', (tester) async {
+    await pumpReader(tester);
+    await tester.tapAt(tester.getCenter(find.byType(PageView)));
+    await tester.pump();
+
+    // 默认语速 0.5 显示为 1.0×，可在此直接切换。
+    expect(find.text('1.0×'), findsOneWidget);
+    await tester.tap(find.text('1.0×'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1.6×'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1.6×'), findsWidgets);
+  });
 }
