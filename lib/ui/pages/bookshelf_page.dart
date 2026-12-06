@@ -485,6 +485,11 @@ class BookshelfPage extends ConsumerWidget {
       title: const Text('书架'),
       actions: [
         IconButton(
+          icon: const Icon(Icons.queue_music),
+          tooltip: '播放列表',
+          onPressed: () => context.push('/playlists'),
+        ),
+        IconButton(
           icon: const Icon(Icons.tune),
           onPressed:
               () => showModalBottomSheet(

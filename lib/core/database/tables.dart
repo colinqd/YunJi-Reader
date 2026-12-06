@@ -73,12 +73,43 @@ class Books extends Table {
   /// TXT 文件编码（用户手动指定时存储，null 表示走自动检测）
   TextColumn get txtEncoding => text().withLength(max: 32).nullable()();
 
+  /// 音频播放位置（毫秒），用于断点续播
+  IntColumn get audioPositionMs => integer().withDefault(const Constant(0))();
+
   @override
   Set<Column> get primaryKey => {id};
 
   @override
   List<String> get customConstraints => [
         'UNIQUE(file_hash)',
+      ];
+}
+
+/// 用户自定义播放列表（语音书 / 音乐）
+class Playlists extends Table {
+  TextColumn get id => text().withLength(min: 36, max: 36).clientDefault(() => uuid.v4())();
+  TextColumn get name => text().withLength(min: 1, max: 200)();
+  DateTimeColumn get createdAt => dateTime().withDefault(currentDateAndTime)();
+  DateTimeColumn get updatedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {id};
+}
+
+/// 播放列表-书籍关联表，sortOrder 决定播放顺序
+class PlaylistItems extends Table {
+  TextColumn get playlistId => text().withLength(min: 36, max: 36)();
+  TextColumn get bookId => text().withLength(min: 36, max: 36)();
+  IntColumn get sortOrder => integer().withDefault(const Constant(0))();
+  DateTimeColumn get addedAt => dateTime().withDefault(currentDateAndTime)();
+
+  @override
+  Set<Column> get primaryKey => {playlistId, bookId};
+
+  @override
+  List<String> get customConstraints => [
+        'FOREIGN KEY(playlist_id) REFERENCES playlists(id) ON DELETE CASCADE',
+        'FOREIGN KEY(book_id) REFERENCES books(id) ON DELETE CASCADE',
       ];
 }
 

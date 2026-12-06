@@ -131,6 +131,8 @@ void main() {
 
     await tester.longPress(find.text('Alpha'));
     await tester.pumpAndSettle();
+    // 菜单新增“添加到播放列表”后内容变长，先滚动到目标项再点击。
+    await tester.ensureVisible(find.text('移动到目录'));
     await tester.tap(find.text('移动到目录'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('目标上级'));

@@ -115,6 +115,9 @@ class BookUiModel {
   final String? fileUri;
   final String? txtEncoding;
 
+  /// 音频断点续播位置（毫秒）
+  final int audioPositionMs;
+
   const BookUiModel({
     required this.id,
     required this.title,
@@ -143,6 +146,7 @@ class BookUiModel {
     required this.isIndexed,
     this.fileUri,
     this.txtEncoding,
+    this.audioPositionMs = 0,
   });
 
   factory BookUiModel.fromTable(Book book) {
@@ -174,6 +178,7 @@ class BookUiModel {
       isIndexed: book.isIndexed,
       fileUri: book.fileUri,
       txtEncoding: book.txtEncoding,
+      audioPositionMs: book.audioPositionMs,
     );
   }
 
@@ -206,10 +211,25 @@ class BookUiModel {
       isIndexed: Value(isIndexed),
       fileUri: Value.absentIfNull(fileUri),
       txtEncoding: Value.absentIfNull(txtEncoding),
+      audioPositionMs: Value(audioPositionMs),
     );
   }
 
   String get formatDisplayName => format.displayName;
+
+  /// 是否可用 TTS 朗读（PDF 需 OCR，本期不纳入播放列表）
+  bool get isTtsReadable =>
+      format == BookFormat.txt ||
+      format == BookFormat.epub ||
+      format == BookFormat.docx ||
+      format == BookFormat.fb2 ||
+      format == BookFormat.mobi ||
+      format == BookFormat.azw3 ||
+      format == BookFormat.markdown ||
+      format == BookFormat.html;
+
+  /// 是否可加入播放列表：音频直接播放，文本书用 TTS 朗读
+  bool get supportsPlaylist => format == BookFormat.audio || isTtsReadable;
 
   String get fileSizeDisplay {
     if (fileSize < 1024) return '$fileSize B';
@@ -247,6 +267,7 @@ class BookUiModel {
     bool? isIndexed,
     String? fileUri,
     String? txtEncoding,
+    int? audioPositionMs,
   }) {
     return BookUiModel(
       id: id ?? this.id,
@@ -276,6 +297,7 @@ class BookUiModel {
       isIndexed: isIndexed ?? this.isIndexed,
       fileUri: fileUri ?? this.fileUri,
       txtEncoding: txtEncoding ?? this.txtEncoding,
+      audioPositionMs: audioPositionMs ?? this.audioPositionMs,
     );
   }
 }

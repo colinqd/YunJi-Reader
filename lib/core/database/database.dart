@@ -25,6 +25,14 @@ final class ImportBatch {
   int get bookCount => bookIds.length;
 }
 
+/// 播放列表概要：列表本身 + 条目数量
+final class PlaylistSummary {
+  final Playlist playlist;
+  final int itemCount;
+
+  const PlaylistSummary({required this.playlist, required this.itemCount});
+}
+
 @DriftDatabase(
   tables: [
     Books,
@@ -39,6 +47,8 @@ final class ImportBatch {
     ImportSessions,
     SearchCache,
     WatchedDirectories,
+    Playlists,
+    PlaylistItems,
   ],
 )
 class AppDatabase extends _$AppDatabase {
@@ -83,7 +93,7 @@ class AppDatabase extends _$AppDatabase {
   }
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -102,6 +112,18 @@ class AppDatabase extends _$AppDatabase {
             }
             if (from < 5) {
               await _repairOrphans();
+            }
+            if (from < 6) {
+              await m.createTable(playlists);
+              await m.createTable(playlistItems);
+              // 兼容由新版本建库后回退版本号的旧库，避免重复加列。
+              final columns = await customSelect('PRAGMA table_info(books)').get();
+              final hasAudioPosition = columns.any(
+                (row) => row.read<String>('name') == 'audio_position_ms',
+              );
+              if (!hasAudioPosition) {
+                await m.addColumn(books, books.audioPositionMs);
+              }
             }
             if ((await customSelect('PRAGMA foreign_key_check').get()).isNotEmpty) {
               throw StateError('Foreign key check failed during database migration');
@@ -320,6 +342,7 @@ class AppDatabase extends _$AppDatabase {
     await (delete(highlights)..where((h) => h.bookId.equals(bookId))).go();
     await (delete(bookTags)..where((bt) => bt.bookId.equals(bookId))).go();
     await (delete(directoryBooks)..where((db) => db.bookId.equals(bookId))).go();
+    await (delete(playlistItems)..where((pi) => pi.bookId.equals(bookId))).go();
     await (delete(readingSessions)..where((s) => s.bookId.equals(bookId))).go();
     return (delete(books)..where((b) => b.id.equals(bookId))).go();
   }
@@ -651,6 +674,119 @@ class AppDatabase extends _$AppDatabase {
           updateKind: UpdateKind.delete,
         );
       });
+
+  // ==================== Playlist Queries ====================
+
+  /// 实时流：播放列表及条目数（单条 LEFT JOIN 聚合查询，消除 N+1）
+  Stream<List<PlaylistSummary>> watchPlaylists() {
+    final query = customSelect(
+      'SELECT p.*, COUNT(pi.book_id) AS item_count '
+      'FROM playlists p '
+      'LEFT JOIN playlist_items pi ON pi.playlist_id = p.id '
+      'GROUP BY p.id '
+      'ORDER BY p.created_at ASC, p.id ASC',
+      readsFrom: {playlists, playlistItems},
+    );
+    return query.watch().map((rows) => [
+          for (final row in rows)
+            PlaylistSummary(
+              playlist: playlists.map(row.data),
+              itemCount: row.read<int>('item_count'),
+            ),
+        ]);
+  }
+
+  Stream<Playlist?> watchPlaylistById(String id) {
+    return (select(playlists)..where((p) => p.id.equals(id))).watchSingleOrNull();
+  }
+
+  Future<Playlist> insertPlaylist(PlaylistsCompanion playlist) {
+    return into(playlists).insertReturning(playlist);
+  }
+
+  Future<void> renamePlaylist(String id, String name) {
+    return (update(playlists)..where((p) => p.id.equals(id))).write(
+      PlaylistsCompanion(name: Value(name), updatedAt: Value(DateTime.now())),
+    );
+  }
+
+  /// 删除播放列表：显式删除条目以通知 Drift 订阅者，再删列表本身。
+  Future<void> deletePlaylist(String id) => transaction(() async {
+        await (delete(playlistItems)..where((pi) => pi.playlistId.equals(id))).go();
+        await (delete(playlists)..where((p) => p.id.equals(id))).go();
+      });
+
+  /// 实时流：播放列表条目（按 sortOrder 排序）
+  Stream<List<Book>> watchPlaylistItems(String playlistId) {
+    final q = select(books).join([
+      innerJoin(playlistItems, playlistItems.bookId.equalsExp(books.id)),
+    ]);
+    q.where(playlistItems.playlistId.equals(playlistId));
+    q.orderBy([
+      OrderingTerm.asc(playlistItems.sortOrder),
+      OrderingTerm.asc(playlistItems.addedAt),
+    ]);
+    return q.map((row) => row.readTable(books)).watch();
+  }
+
+  /// 读取完整播放队列（阅读页连续播放使用）
+  Future<List<Book>> getPlaylistBooks(String playlistId) {
+    final q = select(books).join([
+      innerJoin(playlistItems, playlistItems.bookId.equalsExp(books.id)),
+    ]);
+    q.where(playlistItems.playlistId.equals(playlistId));
+    q.orderBy([
+      OrderingTerm.asc(playlistItems.sortOrder),
+      OrderingTerm.asc(playlistItems.addedAt),
+    ]);
+    return q.map((row) => row.readTable(books)).get();
+  }
+
+  /// 添加书籍到播放列表（自动追加到队尾，重复添加忽略）
+  Future<void> addBookToPlaylist(String playlistId, String bookId) => transaction(() async {
+        final maxExp = playlistItems.sortOrder.max();
+        final row = await (selectOnly(playlistItems)
+              ..addColumns([maxExp])
+              ..where(playlistItems.playlistId.equals(playlistId)))
+            .getSingle();
+        final nextOrder = (row.read(maxExp) ?? -1) + 1;
+        await into(playlistItems).insert(
+          PlaylistItemsCompanion(
+            playlistId: Value(playlistId),
+            bookId: Value(bookId),
+            sortOrder: Value(nextOrder),
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      });
+
+  Future<void> removeBookFromPlaylist(String playlistId, String bookId) {
+    return (delete(playlistItems)
+          ..where((pi) => pi.playlistId.equals(playlistId))
+          ..where((pi) => pi.bookId.equals(bookId)))
+        .go();
+  }
+
+  /// 按给定顺序重写条目 sortOrder（同一事务，避免流多次刷新）
+  Future<void> reorderPlaylistItems(
+    String playlistId,
+    List<String> orderedBookIds,
+  ) =>
+      transaction(() async {
+        for (var i = 0; i < orderedBookIds.length; i++) {
+          await (update(playlistItems)
+                ..where((pi) => pi.playlistId.equals(playlistId))
+                ..where((pi) => pi.bookId.equals(orderedBookIds[i])))
+              .write(PlaylistItemsCompanion(sortOrder: Value(i)));
+        }
+      });
+
+  /// 仅更新音频播放位置，不修改 modifiedAt（避免无关刷新）
+  Future<void> updateAudioPosition(String bookId, int positionMs) {
+    return (update(books)..where((b) => b.id.equals(bookId))).write(
+      BooksCompanion(audioPositionMs: Value(positionMs)),
+    );
+  }
 
   // ==================== Bookmark / Highlight Queries ====================
 

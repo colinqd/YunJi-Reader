@@ -601,6 +601,39 @@ final directoryBooksProvider = StreamProvider.family<List<BookUiModel>, String>(
   }
 });
 
+/// 播放列表概览（实时流：列表 + 条目数）
+final playlistsProvider = StreamProvider<List<PlaylistSummary>>((ref) async* {
+  try {
+    final db = await ref.watch(dbProvider.future);
+    yield* db.watchPlaylists();
+  } catch (e) {
+    yield [];
+  }
+});
+
+/// 单个播放列表（实时流）
+final playlistByIdProvider = StreamProvider.family<Playlist?, String>((ref, id) async* {
+  try {
+    final db = await ref.watch(dbProvider.future);
+    yield* db.watchPlaylistById(id);
+  } catch (e) {
+    yield null;
+  }
+});
+
+/// 播放列表条目（实时流：按 sortOrder 排序）
+final playlistItemsProvider =
+    StreamProvider.family<List<BookUiModel>, String>((ref, playlistId) async* {
+  try {
+    final db = await ref.watch(dbProvider.future);
+    await for (final books in db.watchPlaylistItems(playlistId)) {
+      yield books.map((b) => BookUiModel.fromTable(b)).toList();
+    }
+  } catch (e) {
+    yield [];
+  }
+});
+
 /// 所有书籍列表（实时流）
 final allBooksProvider = StreamProvider<List<BookUiModel>>((ref) async* {
   try {

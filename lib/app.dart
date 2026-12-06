@@ -10,6 +10,8 @@ import 'l10n/app_locales.dart';
 import 'state/reading_stats_provider.dart';
 import 'ui/pages/book_detail_page.dart';
 import 'ui/pages/bookshelf_page.dart';
+import 'ui/pages/playlist_detail_page.dart';
+import 'ui/pages/playlists_page.dart';
 import 'ui/pages/reader_page.dart';
 import 'ui/pages/reader_settings_page.dart';
 import 'ui/pages/search_page.dart';
@@ -62,7 +64,22 @@ GoRouter buildRouter() {
         path: '/reader/:bookId',
         builder: (context, state) {
           final bookId = state.pathParameters['bookId']!;
-          return ReaderPage(bookId: bookId);
+          return ReaderPage(
+            bookId: bookId,
+            playlistId: state.uri.queryParameters['playlistId'],
+            autoplay: state.uri.queryParameters['autoplay'] == '1',
+          );
+        },
+      ),
+      GoRoute(
+        path: '/playlists',
+        builder: (context, state) => const PlaylistsPage(),
+      ),
+      GoRoute(
+        path: '/playlists/:playlistId',
+        builder: (context, state) {
+          final playlistId = state.pathParameters['playlistId']!;
+          return PlaylistDetailPage(playlistId: playlistId);
         },
       ),
       GoRoute(

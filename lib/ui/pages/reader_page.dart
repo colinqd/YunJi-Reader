@@ -40,10 +40,36 @@ import '../widgets/encoding_dialog.dart' as encoding_dialog;
 class ReaderPage extends ConsumerStatefulWidget {
   final String bookId;
 
-  const ReaderPage({super.key, required this.bookId});
+  /// 播放列表上下文：从哪个列表打开（用于连续播放）
+  final String? playlistId;
+
+  /// 打开后是否自动开始播放/朗读
+  final bool autoplay;
+
+  const ReaderPage({
+    super.key,
+    required this.bookId,
+    this.playlistId,
+    this.autoplay = false,
+  });
 
   @override
   ConsumerState<ReaderPage> createState() => _ReaderPageState();
+}
+
+/// 播放队列条目：阅读页内连续播放使用
+class _PlaylistEntry {
+  final String bookId;
+  final String title;
+  final String filePath;
+  final BookFormat format;
+
+  const _PlaylistEntry({
+    required this.bookId,
+    required this.title,
+    required this.filePath,
+    required this.format,
+  });
 }
 
 class _ReaderPageState extends ConsumerState<ReaderPage> {
@@ -99,6 +125,20 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   DateTime _lastZoomApplied = DateTime.fromMillisecondsSinceEpoch(0);
   double _pendingZoom = 1.0;
   bool _scaleUpdated = false;
+
+  /// 播放队列（从播放列表打开时），用于上一首/下一首与自动连播
+  List<_PlaylistEntry> _playlistEntries = const [];
+  int _playlistIndex = -1;
+
+  /// 防止音频结束与 TTS 结束重复触发跨书跳转
+  bool _switchingPlaylistItem = false;
+
+  /// 自动播放只启动一次
+  bool _autoplayStarted = false;
+
+  /// ReaderPage 代次：新阅读页接管全局 TTS 后，旧页 dispose 不再清回调/停止朗读。
+  static int _readerGeneration = 0;
+  late int _generation;
 
   /// OCR 单页识别结果缓存：页码 -> 章节内容
   final Map<int, ReaderChapter> _ocrPageCache = {};
@@ -156,6 +196,7 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   @override
   void initState() {
     super.initState();
+    _generation = ++_readerGeneration;
     _loadBookContent();
     _scrollController.addListener(_onScroll);
     _ttsService = ref.read(ttsServiceProvider);
@@ -192,8 +233,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     _saveProgress();
     _autoScrollTimer?.cancel();
     // 服务由 ttsServiceProvider 持有，阅读器退出时只解除回调并停止朗读。
+    // 若已有更新的阅读页接管（播放列表跨书连播），旧页不能停止全局 TTS。
     final ttsService = _ttsService;
-    if (ttsService != null) {
+    if (ttsService != null && _generation == _readerGeneration) {
       ttsService.onStateChanged = null;
       ttsService.onPageComplete = null;
       ttsService.onParagraphChanged = null;
@@ -270,17 +312,68 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
     if (settings.pageMode == PageMode.scroll) {
       if (!_scrollController.hasClients) return;
       final position = _scrollController.position;
-      if (position.pixels >= position.maxScrollExtent - 1) return;
+      if (position.pixels >= position.maxScrollExtent - 1) {
+        await _advancePlaylistIfPossible();
+        return;
+      }
       await _nextPageForTts();
     } else {
-      if (!_pageController.hasClients || _currentPage >= _pageCount(settings)) return;
+      if (!_pageController.hasClients || _currentPage >= _pageCount(settings)) {
+        await _advancePlaylistIfPossible();
+        return;
+      }
       await _nextPageForTts();
     }
     // 等翻页/滚动后的页码更新，再读取新页内容。
     await Future<void>.delayed(const Duration(milliseconds: 350));
     if (!mounted || _closed || _ttsService == null || run != _ttsPageRun) return;
-    _ttsService!.setContent(_currentPageParagraphs());
+    final paragraphs = _currentPageParagraphs();
+    if (paragraphs.isEmpty) {
+      // 空页不会触发 onPageComplete，直接尝试推进，避免连播卡住。
+      await _advancePlaylistIfPossible();
+      return;
+    }
+    _ttsService!.setContent(paragraphs);
     await _ttsService!.speak();
+  }
+
+  /// 播放列表连播：跳转到下一项；没有下一项时提示结束。
+  Future<void> _advancePlaylistIfPossible() async {
+    if (!mounted || _closed || _switchingPlaylistItem) return;
+    if (_playlistEntries.isEmpty) return;
+    final next = _playlistIndex + 1;
+    if (next >= _playlistEntries.length) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('播放列表已结束')),
+        );
+      }
+      return;
+    }
+    _openPlaylistEntry(next);
+  }
+
+  /// 用 pushReplacement 打开队列中的指定项，返回键直接回播放列表页。
+  void _openPlaylistEntry(int index) {
+    if (!mounted || _switchingPlaylistItem) return;
+    if (index < 0 || index >= _playlistEntries.length) return;
+    final playlistId = widget.playlistId;
+    if (playlistId == null) return;
+    _switchingPlaylistItem = true;
+    final entry = _playlistEntries[index];
+    context.pushReplacement(
+      '/reader/${entry.bookId}?playlistId=$playlistId&autoplay=1',
+    );
+  }
+
+  /// 保存音频播放位置（仅在暂停、退出、完成等低频时机调用）。
+  void _saveAudioPosition(Duration position) {
+    final book = _currentBook;
+    final db = _readerDb;
+    if (book == null || db == null) return;
+    final ms = position.inMilliseconds;
+    if (ms < 0) return;
+    unawaited(db.updateAudioPosition(book.id, ms));
   }
 
   /// 切换 TTS 朗读状态：播放/停止
@@ -370,6 +463,9 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
       final book = BookUiModel.fromTable(row);
       _readerDb = db;
       _currentBook = book;
+
+      // 播放列表上下文：一次性取完整队列，用于连续播放
+      await _loadPlaylistQueue(db, book);
 
       // 系统缓存需重新向原始 URI 校验；不覆盖独立导入的本地副本。
       var readPath = book.filePath;
@@ -530,6 +626,19 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
           if (mounted) _onOcrCurrentPageReflow(automatic: true);
         });
       }
+      // 从播放列表打开：文本书自动开始 TTS 朗读（音频由播放器自行 autoPlay）
+      if (widget.autoplay && !_autoplayStarted && _isTextFormat) {
+        _autoplayStarted = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _closed) return;
+          final service = _ttsService;
+          if (service == null || service.isPlaying) return;
+          final paragraphs = _currentPageParagraphs();
+          if (paragraphs.isEmpty) return;
+          service.setContent(paragraphs);
+          unawaited(service.speak());
+        });
+      }
     } on ReaderFormatException catch (e) {
       if (!mounted) return;
       setState(() {
@@ -543,6 +652,30 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
         _errorMessage = '加载失败: $e';
       });
       debugPrint('ReaderPage load error: $e\n$st');
+    }
+  }
+
+  /// 读取播放列表队列；当前书不在列表中时忽略队列（按普通单书模式处理）。
+  Future<void> _loadPlaylistQueue(AppDatabase db, BookUiModel book) async {
+    final playlistId = widget.playlistId;
+    if (playlistId == null) return;
+    try {
+      final books = await db.getPlaylistBooks(playlistId);
+      final entries = [
+        for (final item in books)
+          _PlaylistEntry(
+            bookId: item.id,
+            title: item.title,
+            filePath: item.filePath,
+            format: BookFormat.fromValue(item.format.value),
+          ),
+      ];
+      final index = entries.indexWhere((entry) => entry.bookId == book.id);
+      if (index < 0) return;
+      _playlistEntries = entries;
+      _playlistIndex = index;
+    } catch (e) {
+      debugPrint('读取播放列表失败: $e');
     }
   }
 
@@ -1109,12 +1242,23 @@ class _ReaderPageState extends ConsumerState<ReaderPage> {
   }
 
   Widget _buildAudioPlayer(BuildContext context, ReaderSettings settings) {
+    final index = _playlistIndex;
+    final hasPlaylist = index >= 0 && _playlistEntries.isNotEmpty;
     return _AudioPlayerView(
       filePath: _readerBook!.filePath!,
       title: _readerBook!.title,
       backgroundColor: _backgroundColor(settings.readerTheme),
       textColor: _textColor(settings.readerTheme),
       onBack: () => Navigator.of(context).pop(),
+      initialPositionMs: _currentBook?.audioPositionMs ?? 0,
+      autoPlay: widget.autoplay,
+      onPrev: hasPlaylist && index > 0
+          ? () => _openPlaylistEntry(index - 1)
+          : null,
+      onNext: hasPlaylist && index + 1 < _playlistEntries.length
+          ? () => _openPlaylistEntry(index + 1)
+          : null,
+      onSavePosition: _saveAudioPosition,
     );
   }
 
@@ -2483,41 +2627,83 @@ class _AudioPlayerView extends StatefulWidget {
   final Color textColor;
   final VoidCallback onBack;
 
+  /// 断点续播位置（毫秒）
+  final int initialPositionMs;
+
+  /// 打开后是否自动播放
+  final bool autoPlay;
+
+  /// 播放列表上一首/下一首；为 null 表示不可用
+  final VoidCallback? onPrev;
+  final VoidCallback? onNext;
+
+  /// 播放位置保存回调（暂停/退出/播完时调用）
+  final ValueChanged<Duration>? onSavePosition;
+
   const _AudioPlayerView({
     required this.filePath,
     required this.title,
     required this.backgroundColor,
     required this.textColor,
     required this.onBack,
+    this.initialPositionMs = 0,
+    this.autoPlay = false,
+    this.onPrev,
+    this.onNext,
+    this.onSavePosition,
   });
 
   @override
   State<_AudioPlayerView> createState() => _AudioPlayerViewState();
 }
 
-class _AudioPlayerViewState extends State<_AudioPlayerView> {
+class _AudioPlayerViewState extends State<_AudioPlayerView>
+    with WidgetsBindingObserver {
   final AudioPlayer _player = AudioPlayer();
   bool _isReady = false;
   bool _isPlaying = false;
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   String? _error;
+  bool _completedHandled = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initPlayer();
   }
 
   Future<void> _initPlayer() async {
     try {
-      await _player.setFilePath(widget.filePath);
+      _duration = await _player.setFilePath(widget.filePath) ?? Duration.zero;
+
+      // 有历史进度且未接近结尾时续播
+      final saved = Duration(milliseconds: widget.initialPositionMs);
+      if (saved > Duration.zero &&
+          _duration > const Duration(seconds: 1) &&
+          saved < _duration - const Duration(seconds: 1)) {
+        await _player.seek(saved);
+      }
 
       _player.playerStateStream.listen((state) {
-        if (mounted) {
-          setState(() {
-            _isPlaying = state.playing;
-          });
+        if (!mounted) return;
+        final wasPlaying = _isPlaying;
+        setState(() {
+          _isPlaying = state.playing;
+        });
+        // 暂停时保存一次位置；播完由 processingState 处理
+        if (wasPlaying && !state.playing && !_completedHandled) {
+          widget.onSavePosition?.call(_position);
+        }
+      });
+
+      _player.processingStateStream.listen((state) {
+        if (!mounted || _completedHandled) return;
+        if (state == ProcessingState.completed) {
+          _completedHandled = true;
+          widget.onSavePosition?.call(Duration.zero);
+          widget.onNext?.call();
         }
       });
 
@@ -2542,6 +2728,9 @@ class _AudioPlayerViewState extends State<_AudioPlayerView> {
           _isReady = true;
         });
       }
+      if (widget.autoPlay) {
+        unawaited(_player.play());
+      }
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -2552,7 +2741,18 @@ class _AudioPlayerViewState extends State<_AudioPlayerView> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused && !_completedHandled) {
+      widget.onSavePosition?.call(_position);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (!_completedHandled) {
+      widget.onSavePosition?.call(_position);
+    }
     _player.dispose();
     super.dispose();
   }
@@ -2561,6 +2761,19 @@ class _AudioPlayerViewState extends State<_AudioPlayerView> {
     final minutes = d.inMinutes.remainder(60).toString().padLeft(2, '0');
     final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
     return '$minutes:$seconds';
+  }
+
+  Future<void> _togglePlay() async {
+    if (_isPlaying) {
+      await _player.pause();
+      return;
+    }
+    // 播完后再点播放，从头开始
+    if (_completedHandled) {
+      _completedHandled = false;
+      await _player.seek(Duration.zero);
+    }
+    await _player.play();
   }
 
   @override
@@ -2697,21 +2910,37 @@ class _AudioPlayerViewState extends State<_AudioPlayerView> {
                             children: [
                               IconButton(
                                 icon: Icon(
+                                  Icons.skip_previous,
+                                  size: 40,
+                                  color: widget.textColor,
+                                ),
+                                disabledColor: widget.textColor.withValues(
+                                  alpha: 0.2,
+                                ),
+                                onPressed: _isReady ? widget.onPrev : null,
+                                tooltip: '上一首',
+                              ),
+                              IconButton(
+                                icon: Icon(
                                   _isPlaying
                                       ? Icons.pause_circle_filled
                                       : Icons.play_circle_filled,
                                   size: 72,
                                   color: widget.textColor,
                                 ),
-                                onPressed: _isReady
-                                    ? () {
-                                        if (_isPlaying) {
-                                          _player.pause();
-                                        } else {
-                                          _player.play();
-                                        }
-                                      }
-                                    : null,
+                                onPressed: _isReady ? _togglePlay : null,
+                              ),
+                              IconButton(
+                                icon: Icon(
+                                  Icons.skip_next,
+                                  size: 40,
+                                  color: widget.textColor,
+                                ),
+                                disabledColor: widget.textColor.withValues(
+                                  alpha: 0.2,
+                                ),
+                                onPressed: _isReady ? widget.onNext : null,
+                                tooltip: '下一首',
                               ),
                             ],
                           ),

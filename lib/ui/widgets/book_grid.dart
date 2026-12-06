@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/database/database.dart' show PlaylistsCompanion;
 import '../../models/book.dart';
 import '../../state/library_state.dart';
 import '../../state/settings_state.dart';
@@ -67,6 +68,15 @@ void showBookActionsDialog(
                     context.push('/reader/${book.id}');
                   },
                 ),
+                if (book.supportsPlaylist)
+                  ListTile(
+                    leading: const Icon(Icons.playlist_add),
+                    title: const Text('添加到播放列表'),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _showAddToPlaylistDialog(context, ref, book);
+                    },
+                  ),
                 ListTile(
                   leading: Icon(
                     isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
@@ -149,6 +159,148 @@ void showBookActionsDialog(
           ),
         ),
   );
+}
+
+/// 添加到播放列表：选择已有列表或新建列表并添加
+void _showAddToPlaylistDialog(
+  BuildContext context,
+  WidgetRef ref,
+  BookUiModel book,
+) {
+  showModalBottomSheet(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetCtx) => SafeArea(
+      child: Consumer(
+        builder: (context, ref, _) {
+          final playlists = ref.watch(playlistsProvider);
+          return playlists.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(32),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+            error:
+                (e, _) => Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text('加载播放列表失败：$e'),
+                ),
+            data: (items) => ListView(
+              shrinkWrap: true,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text(
+                    '添加到播放列表',
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (items.isEmpty)
+                  const ListTile(
+                    leading: Icon(Icons.queue_music, color: Colors.grey),
+                    title: Text('还没有播放列表'),
+                  ),
+                for (final summary in items)
+                  ListTile(
+                    leading: const Icon(Icons.queue_music),
+                    title: Text(
+                      summary.playlist.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text('${summary.itemCount} 项'),
+                    onTap: () async {
+                      Navigator.pop(sheetCtx);
+                      try {
+                        final db = await ref.read(dbProvider.future);
+                        await db.addBookToPlaylist(
+                          summary.playlist.id,
+                          book.id,
+                        );
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('已添加到"${summary.playlist.name}"'),
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('添加失败：$e')),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                ListTile(
+                  leading: const Icon(Icons.add),
+                  title: const Text('新建播放列表并添加'),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    _createPlaylistAndAdd(context, ref, book);
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    ),
+  );
+}
+
+Future<void> _createPlaylistAndAdd(
+  BuildContext context,
+  WidgetRef ref,
+  BookUiModel book,
+) async {
+  final controller = TextEditingController();
+  final name = await showDialog<String>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('新建播放列表'),
+      content: TextField(
+        controller: controller,
+        autofocus: true,
+        decoration: const InputDecoration(
+          hintText: '输入播放列表名称',
+          border: OutlineInputBorder(),
+        ),
+        onSubmitted: (value) => Navigator.of(ctx).pop(value.trim()),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+          child: const Text('创建'),
+        ),
+      ],
+    ),
+  );
+  if (name == null || name.isEmpty) return;
+  try {
+    final db = await ref.read(dbProvider.future);
+    final playlist = await db.insertPlaylist(
+      PlaylistsCompanion.insert(name: name),
+    );
+    await db.addBookToPlaylist(playlist.id, book.id);
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已创建"$name"并添加')));
+    }
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('创建失败：$e')));
+    }
+  }
 }
 
 /// 书籍详情对话框
