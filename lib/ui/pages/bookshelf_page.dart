@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/database/database.dart'
     show Directory, DirectoriesCompanion, ImportBatch;
+import '../../core/library/book_deletion.dart';
 import '../../core/update/update_service.dart';
 import '../../models/book.dart';
 import '../../state/library_state.dart';
@@ -14,6 +16,7 @@ import '../../state/settings_state.dart';
 import '../widgets/book_card.dart';
 import '../widgets/book_grid.dart';
 import '../widgets/bookshelf_settings.dart';
+import '../widgets/delete_confirm_dialog.dart';
 import '../widgets/import_dialog.dart';
 import '../widgets/update_prompt.dart';
 
@@ -118,6 +121,8 @@ class BookshelfPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final selectedBooks = ref.watch(selectedBooksProvider);
     final isSelecting = selectedBooks.isNotEmpty;
+    final selectedDirs = ref.watch(selectedDirectoriesProvider);
+    final isDirSelecting = selectedDirs.isNotEmpty;
     final isGrid = ref.watch(pageLayoutModeProvider);
     final browsingDirId = ref.watch(browsingDirectoryProvider);
     _scheduleUpdateCheck(context);
@@ -126,10 +131,12 @@ class BookshelfPage extends ConsumerWidget {
       appBar:
           isSelecting
               ? _buildSelectionAppBar(context, ref, selectedBooks, isGrid)
+              : isDirSelecting
+              ? _buildDirectorySelectionAppBar(context, ref, selectedDirs)
               : _buildMainAppBar(context, ref, isGrid),
       body: _buildDirectoryView(context, ref, isGrid, browsingDirId),
       floatingActionButton:
-          isSelecting
+          (isSelecting || isDirSelecting)
               ? null
               : FloatingActionButton(
                 onPressed: () => _showImportDialog(context, browsingDirId),
@@ -180,6 +187,9 @@ class BookshelfPage extends ConsumerWidget {
 
     final booksAsync = ref.watch(_shelfBooksProvider(browsingDirId));
     final selectedBooks = ref.watch(selectedBooksProvider);
+    final selectedDirs = ref.watch(selectedDirectoriesProvider);
+    final isSelecting = selectedBooks.isNotEmpty;
+    final isDirSelecting = selectedDirs.isNotEmpty;
 
     return CustomScrollView(
       slivers: [
@@ -199,21 +209,51 @@ class BookshelfPage extends ConsumerWidget {
             if (directories.isEmpty) {
               return const SliverToBoxAdapter(child: SizedBox.shrink());
             }
-            return SliverList(
-              delegate: SliverChildBuilderDelegate((context, index) {
-                final dir = directories[index];
-                return _DirectoryCard(
-                  directory: dir,
-                  isBrowsing: false,
-                  childCount: 0,
-                  bookCount: 0,
-                  onTap: () {
-                    ref.read(selectedBooksProvider.notifier).clearSelection();
-                    ref.read(browsingDirectoryProvider.notifier).state = dir.id;
-                  },
-                  onLongPress: () => _showSubDirActions(context, ref, dir),
-                );
-              }, childCount: directories.length),
+            return SlidableAutoCloseBehavior(
+              child: SliverList(
+                delegate: SliverChildBuilderDelegate((context, index) {
+                  final dir = directories[index];
+                  final card = _DirectoryCard(
+                    directory: dir,
+                    isBrowsing: false,
+                    isSelected: selectedDirs.contains(dir.id),
+                    childCount: 0,
+                    bookCount: 0,
+                    onTap: () {
+                      if (isDirSelecting) {
+                        _toggleDirectorySelection(ref, dir.id);
+                        return;
+                      }
+                      ref.read(selectedBooksProvider.notifier).clearSelection();
+                      ref.read(selectedDirectoriesProvider.notifier).state = {};
+                      ref.read(browsingDirectoryProvider.notifier).state =
+                          dir.id;
+                    },
+                    onLongPress: () => _toggleDirectorySelection(ref, dir.id),
+                  );
+                  if (isSelecting || isDirSelecting) return card;
+                  return Slidable(
+                    key: ValueKey(dir.id),
+                    endActionPane: ActionPane(
+                      motion: const ScrollMotion(),
+                      extentRatio: 0.28,
+                      children: [
+                        SlidableAction(
+                          onPressed: (_) =>
+                              _confirmDeleteDirectory(context, ref, dir),
+                          backgroundColor:
+                              Theme.of(context).colorScheme.error,
+                          foregroundColor:
+                              Theme.of(context).colorScheme.onError,
+                          icon: Icons.delete_outline,
+                          label: '删除',
+                        ),
+                      ],
+                    ),
+                    child: card,
+                  );
+                }, childCount: directories.length),
+              ),
             );
           },
         ),
@@ -274,6 +314,12 @@ class BookshelfPage extends ConsumerWidget {
                           () => _showMoveDialog(context, {
                             books[index].id,
                           }, browsingDirId),
+                      onDelete:
+                          () => _confirmDeleteBook(
+                            context,
+                            ref,
+                            books[index],
+                          ),
                     ),
                     childCount: books.length,
                   ),
@@ -309,16 +355,14 @@ class BookshelfPage extends ConsumerWidget {
                           context.push('/reader/${book.id}');
                         }
                       },
-                      onLongPress:
-                          () => showBookActionsDialog(
-                            context,
-                            ref,
-                            book,
-                            onMove:
-                                () => _showMoveDialog(context, {
-                                  book.id,
-                                }, browsingDirId),
-                          ),
+                      onLongPress: () {
+                        ref
+                            .read(selectedDirectoriesProvider.notifier)
+                            .state = {};
+                        ref
+                            .read(selectedBooksProvider.notifier)
+                            .toggleSelection(book.id);
+                      },
                     );
                   }, childCount: books.length),
                 ),
@@ -421,54 +465,72 @@ class BookshelfPage extends ConsumerWidget {
     }
   }
 
-  void _confirmDeleteSelected(
+  Future<void> _confirmDeleteSelected(
     BuildContext context,
     WidgetRef ref,
     Set<String> selectedBooks,
-  ) {
-    showDialog(
-      context: context,
-      builder:
-          (ctx) => AlertDialog(
-            title: const Text('删除书籍'),
-            content: Text('确定要删除选中的 ${selectedBooks.length} 本书籍吗？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  try {
-                    final db = await ref.read(dbProvider.future);
-                    for (final bookId in selectedBooks) {
-                      await db.deleteBook(bookId);
-                    }
-                    ref.read(selectedBooksProvider.notifier).clearSelection();
-                    if (ctx.mounted) {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(
-                          content: Text('已删除 ${selectedBooks.length} 本书籍'),
-                        ),
-                      );
-                    }
-                  } catch (e) {
-                    if (ctx.mounted) {
-                      ScaffoldMessenger.of(
-                        ctx,
-                      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
-                    }
-                  }
-                },
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
+  ) async {
+    final allBooks = ref.read(allBooksProvider).valueOrNull ?? [];
+    final books =
+        allBooks.where((book) => selectedBooks.contains(book.id)).toList();
+    if (books.isEmpty) return;
+    final result = await showDeleteConfirmDialog(
+      context,
+      title: '删除书籍',
+      message: '确定要删除选中的 ${books.length} 本书籍吗？\n将同时从书库和所有播放列表移除。',
+      allowDeleteFiles: true,
     );
+    if (result == null) return;
+    try {
+      final db = await ref.read(dbProvider.future);
+      final deleted = await deleteBooksPermanently(
+        db,
+        books,
+        deleteLocalFiles: result.deleteLocalFiles,
+      );
+      ref.read(selectedBooksProvider.notifier).clearSelection();
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(deleted.summary)));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+    }
+  }
+
+  /// 删除单本书籍（列表左滑与快捷操作共用）。
+  Future<void> _confirmDeleteBook(
+    BuildContext context,
+    WidgetRef ref,
+    BookUiModel book,
+  ) async {
+    final result = await showDeleteConfirmDialog(
+      context,
+      title: '删除书籍',
+      message: '确定要删除「${book.title}」吗？\n将同时从书库和所有播放列表移除。',
+      allowDeleteFiles: true,
+    );
+    if (result == null) return;
+    try {
+      final db = await ref.read(dbProvider.future);
+      final deleted = await deleteBooksPermanently(
+        db,
+        [book],
+        deleteLocalFiles: result.deleteLocalFiles,
+      );
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(deleted.summary)));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+    }
   }
 
   // ============================================================
@@ -578,6 +640,14 @@ class BookshelfPage extends ConsumerWidget {
         selectedBookModels.isNotEmpty &&
         selectedBookModels.every((b) => b.isFavorite);
 
+    final browsingDirId = ref.read(browsingDirectoryProvider);
+    final visibleBooks =
+        ref.watch(_shelfBooksProvider(browsingDirId)).valueOrNull?.books ??
+        const <BookUiModel>[];
+    final allSelected =
+        visibleBooks.isNotEmpty &&
+        visibleBooks.every((book) => selectedBooks.contains(book.id));
+
     return AppBar(
       leading: IconButton(
         icon: const Icon(Icons.close),
@@ -586,6 +656,19 @@ class BookshelfPage extends ConsumerWidget {
       ),
       title: Text('已选择 ${selectedBooks.length} 本'),
       actions: [
+        IconButton(
+          icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+          tooltip: allSelected ? '取消全选' : '全选',
+          onPressed: () {
+            if (allSelected) {
+              ref.read(selectedBooksProvider.notifier).clearSelection();
+            } else {
+              ref
+                  .read(selectedBooksProvider.notifier)
+                  .selectAll(visibleBooks.map((book) => book.id).toList());
+            }
+          },
+        ),
         PopupMenuButton<String>(
           icon: const Icon(Icons.more_vert),
           onSelected: (value) {
@@ -593,6 +676,15 @@ class BookshelfPage extends ConsumerWidget {
               case 'rename':
                 if (selectedBookModels.length == 1) {
                   _showRenameBookDialog(context, ref, selectedBookModels.first);
+                }
+                break;
+              case 'addToPlaylist':
+                if (selectedBookModels.length == 1) {
+                  showAddToPlaylistDialog(
+                    context,
+                    ref,
+                    selectedBookModels.first,
+                  );
                 }
                 break;
               case 'move':
@@ -618,6 +710,16 @@ class BookshelfPage extends ConsumerWidget {
                     child: ListTile(
                       leading: Icon(Icons.edit),
                       title: Text('重命名'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                if (selectedBookModels.length == 1 &&
+                    selectedBookModels.first.supportsPlaylist)
+                  const PopupMenuItem(
+                    value: 'addToPlaylist',
+                    child: ListTile(
+                      leading: Icon(Icons.playlist_add),
+                      title: Text('添加到播放列表'),
                       contentPadding: EdgeInsets.zero,
                     ),
                   ),
@@ -840,57 +942,209 @@ class BookshelfPage extends ConsumerWidget {
   // 子目录操作
   // ============================================================
 
-  void _showSubDirActions(BuildContext context, WidgetRef ref, Directory dir) {
+  void _toggleDirectorySelection(WidgetRef ref, String id) {
+    if (ref.read(selectedBooksProvider).isNotEmpty) {
+      ref.read(selectedBooksProvider.notifier).clearSelection();
+    }
+    final notifier = ref.read(selectedDirectoriesProvider.notifier);
+    final current = ref.read(selectedDirectoriesProvider);
+    notifier.state =
+        current.contains(id)
+            ? ({...current}..remove(id))
+            : {...current, id};
+  }
+
+  PreferredSizeWidget _buildDirectorySelectionAppBar(
+    BuildContext context,
+    WidgetRef ref,
+    Set<String> selectedDirs,
+  ) {
+    final browsingDirId = ref.watch(browsingDirectoryProvider);
+    final dirsAsync =
+        browsingDirId != null
+            ? ref.watch(childDirectoriesProvider(browsingDirId))
+            : ref.watch(rootDirectoriesProvider);
+    final dirs = dirsAsync.valueOrNull ?? const <Directory>[];
+    final ids = dirs.map((dir) => dir.id).toSet();
+    final selectedCount = selectedDirs.intersection(ids).length;
+    final allSelected = ids.isNotEmpty && selectedCount == ids.length;
+    final selectedDirList =
+        dirs.where((dir) => selectedDirs.contains(dir.id)).toList();
+    final singleDir = selectedDirList.length == 1 ? selectedDirList.first : null;
+
+    return AppBar(
+      leading: IconButton(
+        icon: const Icon(Icons.close),
+        tooltip: '退出多选',
+        onPressed: () =>
+            ref.read(selectedDirectoriesProvider.notifier).state = {},
+      ),
+      title: Text('已选择 $selectedCount 个目录'),
+      actions: [
+        IconButton(
+          icon: Icon(allSelected ? Icons.deselect : Icons.select_all),
+          tooltip: allSelected ? '取消全选' : '全选',
+          onPressed: () {
+            ref.read(selectedDirectoriesProvider.notifier).state =
+                allSelected ? {} : ids;
+          },
+        ),
+        if (singleDir != null)
+          PopupMenuButton<String>(
+            onSelected: (value) {
+              final dir = singleDir;
+              ref.read(selectedDirectoriesProvider.notifier).state = {};
+              switch (value) {
+                case 'open':
+                  ref.read(selectedBooksProvider.notifier).clearSelection();
+                  ref.read(browsingDirectoryProvider.notifier).state = dir.id;
+                  break;
+                case 'rename':
+                  _showRenameSubDirDialog(context, ref, dir);
+                  break;
+                case 'newChild':
+                  _showCreateChildDialog(context, ref, dir);
+                  break;
+              }
+            },
+            itemBuilder:
+                (context) => const [
+                  PopupMenuItem(
+                    value: 'open',
+                    child: ListTile(
+                      leading: Icon(Icons.folder_open),
+                      title: Text('打开该目录'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'rename',
+                    child: ListTile(
+                      leading: Icon(Icons.edit),
+                      title: Text('重命名'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'newChild',
+                    child: ListTile(
+                      leading: Icon(Icons.create_new_folder_outlined),
+                      title: Text('新建子目录'),
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ],
+          ),
+        IconButton(
+          icon: const Icon(Icons.delete_outline),
+          tooltip: '删除选中的目录',
+          onPressed:
+              selectedCount == 0
+                  ? null
+                  : () => _confirmDeleteSelectedDirectories(
+                    context,
+                    ref,
+                    selectedDirList,
+                  ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _confirmDeleteSelectedDirectories(
+    BuildContext context,
+    WidgetRef ref,
+    List<Directory> dirs,
+  ) async {
+    if (dirs.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder:
+          (ctx) => AlertDialog(
+            title: const Text('删除目录'),
+            content: Text(
+              '确定要删除选中的 ${dirs.length} 个目录吗？\n'
+              '目录下的书籍不会被删除，只会清除目录关联。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(ctx).colorScheme.error,
+                ),
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+    );
+    if (confirmed != true) return;
+    try {
+      final db = await ref.read(dbProvider.future);
+      for (final dir in dirs) {
+        await db.deleteDirectoryWithContents(dir.id);
+      }
+      ref.read(selectedDirectoriesProvider.notifier).state = {};
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已删除 ${dirs.length} 个目录')));
+    } catch (e) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+    }
+  }
+
+  void _confirmDeleteDirectory(
+    BuildContext context,
+    WidgetRef ref,
+    Directory dir,
+  ) {
     showDialog(
       context: context,
       builder:
-          (ctx) => SimpleDialog(
-            title: Text(dir.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            children: [
-              SimpleDialogOption(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  ref.read(selectedBooksProvider.notifier).clearSelection();
-                  ref.read(browsingDirectoryProvider.notifier).state = dir.id;
-                },
-                child: const ListTile(
-                  leading: Icon(Icons.folder_open),
-                  title: Text('打开该子目录'),
-                  contentPadding: EdgeInsets.zero,
-                ),
+          (ctx) => AlertDialog(
+            title: const Text('删除目录'),
+            content: Text(
+              '确定要删除目录"${dir.name}"吗？\n\n'
+              '该目录下的所有子目录和书籍关联都会被清除，书籍文件不会被删除。',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
               ),
-              SimpleDialogOption(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _showRenameSubDirDialog(context, ref, dir);
+              FilledButton(
+                onPressed: () async {
+                  try {
+                    final db = await ref.read(dbProvider.future);
+                    await db.deleteDirectoryWithContents(dir.id);
+                    if (ref.read(browsingDirectoryProvider) == dir.id) {
+                      ref.read(browsingDirectoryProvider.notifier).state = null;
+                    }
+                    if (ctx.mounted) {
+                      Navigator.of(ctx).pop();
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        SnackBar(content: Text('已删除目录"${dir.name}"')),
+                      );
+                    }
+                  } catch (e) {
+                    if (ctx.mounted) {
+                      ScaffoldMessenger.of(
+                        ctx,
+                      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
+                    }
+                  }
                 },
-                child: const ListTile(
-                  leading: Icon(Icons.edit),
-                  title: Text('重命名'),
-                  contentPadding: EdgeInsets.zero,
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
                 ),
-              ),
-              SimpleDialogOption(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _showCreateChildDialog(context, ref, dir);
-                },
-                child: const ListTile(
-                  leading: Icon(Icons.create_new_folder_outlined),
-                  title: Text('新建子目录'),
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              SimpleDialogOption(
-                onPressed: () {
-                  Navigator.of(ctx).pop();
-                  _confirmDeleteSubDir(context, ref, dir);
-                },
-                child: const ListTile(
-                  leading: Icon(Icons.delete_outline, color: Colors.red),
-                  title: Text('删除', style: TextStyle(color: Colors.red)),
-                  contentPadding: EdgeInsets.zero,
-                ),
+                child: const Text('删除'),
               ),
             ],
           ),
@@ -1073,53 +1327,6 @@ class BookshelfPage extends ConsumerWidget {
     );
   }
 
-  void _confirmDeleteSubDir(
-    BuildContext context,
-    WidgetRef ref,
-    Directory dir,
-  ) {
-    showDialog(
-      context: context,
-      builder:
-          (ctx) => AlertDialog(
-            title: const Text('删除子目录'),
-            content: Text('确定要删除子目录"${dir.name}"吗？\n\n该子目录下的所有子目录和书籍关联都会被清除。'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                child: const Text('取消'),
-              ),
-              FilledButton(
-                onPressed: () async {
-                  try {
-                    final db = await ref.read(dbProvider.future);
-                    await db.deleteDirectoryWithContents(dir.id);
-                    if (ref.read(browsingDirectoryProvider) == dir.id) {
-                      ref.read(browsingDirectoryProvider.notifier).state = null;
-                    }
-                    if (ctx.mounted) {
-                      Navigator.of(ctx).pop();
-                      ScaffoldMessenger.of(ctx).showSnackBar(
-                        SnackBar(content: Text('已删除子目录"${dir.name}"')),
-                      );
-                    }
-                  } catch (e) {
-                    if (ctx.mounted) {
-                      ScaffoldMessenger.of(
-                        ctx,
-                      ).showSnackBar(SnackBar(content: Text('删除失败：$e')));
-                    }
-                  }
-                },
-                style: FilledButton.styleFrom(
-                  backgroundColor: Theme.of(context).colorScheme.error,
-                ),
-                child: const Text('删除'),
-              ),
-            ],
-          ),
-    );
-  }
 }
 
 /// 子目录行（文件管理器单行风格）
@@ -1129,6 +1336,7 @@ class BookshelfPage extends ConsumerWidget {
 class _DirectoryCard extends StatelessWidget {
   final Directory directory;
   final bool isBrowsing;
+  final bool isSelected;
   final int childCount;
   final int bookCount;
   final VoidCallback onTap;
@@ -1137,6 +1345,7 @@ class _DirectoryCard extends StatelessWidget {
   const _DirectoryCard({
     required this.directory,
     required this.isBrowsing,
+    this.isSelected = false,
     this.childCount = 0,
     this.bookCount = 0,
     required this.onTap,
@@ -1155,7 +1364,9 @@ class _DirectoryCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: BoxDecoration(
           color:
-              isBrowsing
+              isSelected
+                  ? theme.colorScheme.secondary.withValues(alpha: 0.12)
+                  : isBrowsing
                   ? theme.colorScheme.primary.withValues(alpha: 0.08)
                   : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
@@ -1208,11 +1419,14 @@ class _DirectoryCard extends StatelessWidget {
                 ),
               ),
             const SizedBox(width: 4),
-            // 右箭头
+            // 右箭头 / 选中标记
             Icon(
-              Icons.chevron_right,
+              isSelected ? Icons.check_circle : Icons.chevron_right,
               size: 20,
-              color: theme.colorScheme.onSurface.withValues(alpha: 0.4),
+              color:
+                  isSelected
+                      ? theme.colorScheme.secondary
+                      : theme.colorScheme.onSurface.withValues(alpha: 0.4),
             ),
           ],
         ),
@@ -1266,6 +1480,7 @@ class _BookTile extends ConsumerWidget {
   final BookUiModel book;
   final VoidCallback onTap;
   final VoidCallback onMove;
+  final VoidCallback? onDelete;
   final bool isGrid;
   final BookshelfDensity density;
 
@@ -1274,6 +1489,7 @@ class _BookTile extends ConsumerWidget {
     required this.onMove,
     required this.book,
     required this.onTap,
+    this.onDelete,
     this.isGrid = true,
     this.density = BookshelfDensity.comfortable,
   });
@@ -1293,7 +1509,7 @@ class _BookTile extends ConsumerWidget {
     final isSelecting = selectedBooks.isNotEmpty;
     final progress = book.readingProgress.clamp(0.0, 1.0);
 
-    return GestureDetector(
+    final tile = GestureDetector(
       onTap: () {
         if (isSelecting) {
           ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
@@ -1301,8 +1517,10 @@ class _BookTile extends ConsumerWidget {
           onTap();
         }
       },
-      onLongPress:
-          () => showBookActionsDialog(context, ref, book, onMove: onMove),
+      onLongPress: () {
+        ref.read(selectedDirectoriesProvider.notifier).state = {};
+        ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+      },
       behavior: HitTestBehavior.opaque,
       child: Container(
         margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
@@ -1426,6 +1644,24 @@ class _BookTile extends ConsumerWidget {
         ),
       ),
     );
+
+    if (isSelecting || onDelete == null) return tile;
+    return Slidable(
+      endActionPane: ActionPane(
+        motion: const ScrollMotion(),
+        extentRatio: 0.28,
+        children: [
+          SlidableAction(
+            onPressed: (_) => onDelete!(),
+            backgroundColor: theme.colorScheme.error,
+            foregroundColor: theme.colorScheme.onError,
+            icon: Icons.delete_outline,
+            label: '删除',
+          ),
+        ],
+      ),
+      child: tile,
+    );
   }
 
   /// 构建文件信息字符串：格式 · 大小 · 页数
@@ -1473,8 +1709,10 @@ class _BookTile extends ConsumerWidget {
           onTap();
         }
       },
-      onLongPress:
-          () => showBookActionsDialog(context, ref, book, onMove: onMove),
+      onLongPress: () {
+        ref.read(selectedDirectoriesProvider.notifier).state = {};
+        ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+      },
       child: Container(
         decoration: BoxDecoration(
           color:

@@ -131,7 +131,9 @@ void main() {
 
     await tester.longPress(find.text('Alpha'));
     await tester.pumpAndSettle();
-    // 菜单新增“添加到播放列表”后内容变长，先滚动到目标项再点击。
+    // 长按进入多选，通过选择顶栏菜单执行移动。
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('移动到目录'));
     await tester.tap(find.text('移动到目录'));
     await tester.pumpAndSettle();
@@ -146,8 +148,37 @@ void main() {
     expect(find.text('此目录暂无书籍'), findsOneWidget);
   });
 
-  testWidgets('detail creates and links a tag using its UUID', (tester) async {
+  testWidgets('长按进入多选、全选并批量删除书籍', (tester) async {
     await db.insertBook(_book('Alpha', tables.BookFormat.txt));
+    await db.insertBook(_book('Beta', tables.BookFormat.txt));
+    await pumpPage(tester, const BookshelfPage());
+
+    await tester.longPress(find.text('Alpha'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 1 本'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.select_all));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 2 本'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+    expect(find.text('同时删除本地文件'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilledButton, '删除'));
+    for (var i = 0; i < 50; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+
+    expect(await db.getBookById(_idFor('Alpha')), isNull);
+    expect(await db.getBookById(_idFor('Beta')), isNull);
+  });
+
+  testWidgets('detail creates and links a tag using its UUID', (tester) async {    await db.insertBook(_book('Alpha', tables.BookFormat.txt));
     final book = (await db.getBookById(_idFor('Alpha')))!;
     await pumpPage(tester, BookDetailPage(book: BookUiModel.fromTable(book)));
     await tester.ensureVisible(find.text('添加标签'));

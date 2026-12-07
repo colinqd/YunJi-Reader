@@ -74,7 +74,7 @@ void showBookActionsDialog(
                     title: const Text('添加到播放列表'),
                     onTap: () {
                       Navigator.pop(ctx);
-                      _showAddToPlaylistDialog(context, ref, book);
+                      showAddToPlaylistDialog(context, ref, book);
                     },
                   ),
                 ListTile(
@@ -162,7 +162,7 @@ void showBookActionsDialog(
 }
 
 /// 添加到播放列表：选择已有列表或新建列表并添加
-void _showAddToPlaylistDialog(
+void showAddToPlaylistDialog(
   BuildContext context,
   WidgetRef ref,
   BookUiModel book,
@@ -749,7 +749,10 @@ class BookGrid extends ConsumerWidget {
           context.push('/reader/${book.id}');
         }
       },
-      onLongPress: () => showBookActionsDialog(context, ref, book),
+      onLongPress: () {
+        ref.read(selectedDirectoriesProvider.notifier).state = {};
+        ref.read(selectedBooksProvider.notifier).toggleSelection(book.id);
+      },
     );
   }
 

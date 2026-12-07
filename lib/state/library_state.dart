@@ -455,6 +455,9 @@ final selectedBooksProvider = StateNotifierProvider<SelectedBooksNotifier, Set<S
   (ref) => SelectedBooksNotifier(),
 );
 
+/// 书架目录多选状态（与书籍多选相互独立）。
+final selectedDirectoriesProvider = StateProvider<Set<String>>((ref) => {});
+
 class SelectedBooksNotifier extends StateNotifier<Set<String>> {
   SelectedBooksNotifier() : super({});
 

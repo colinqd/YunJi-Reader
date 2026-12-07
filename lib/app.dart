@@ -207,10 +207,15 @@ class _BackPressHandlerState extends ConsumerState<_BackPressHandler> {
       return;
     }
 
-    // 书籍多选状态下，返回键先退出选择模式。
+    // 书籍/目录多选状态下，返回键先退出选择模式。
     if (ref.read(selectedBooksProvider).isNotEmpty) {
       _lastBackPress = null;
       ref.read(selectedBooksProvider.notifier).clearSelection();
+      return;
+    }
+    if (ref.read(selectedDirectoriesProvider).isNotEmpty) {
+      _lastBackPress = null;
+      ref.read(selectedDirectoriesProvider.notifier).state = {};
       return;
     }
 

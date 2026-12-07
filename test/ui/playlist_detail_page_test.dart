@@ -128,4 +128,37 @@ void main() {
     expect(find.text('Gamma'), findsOneWidget);
     expect(await db.getPlaylistBooks(playlistId), hasLength(2));
   });
+
+  testWidgets('长按多选、全选并批量从列表移除', (tester) async {
+    final alpha = const Uuid().v4();
+    final beta = const Uuid().v4();
+    await db.insertBook(_book(alpha, 'Alpha', tables.BookFormat.audio));
+    await db.insertBook(_book(beta, 'Beta', tables.BookFormat.txt));
+    await db.addBookToPlaylist(playlistId, alpha);
+    await db.addBookToPlaylist(playlistId, beta);
+
+    await pumpPage(tester);
+    await tester.longPress(find.text('Alpha'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 1 项'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.select_all));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择 2 项'), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.playlist_remove));
+    await tester.pump();
+
+    for (var i = 0; i < 50; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alpha'), findsNothing);
+    expect(find.text('Beta'), findsNothing);
+    expect(await db.getPlaylistBooks(playlistId), isEmpty);
+  });
 }
